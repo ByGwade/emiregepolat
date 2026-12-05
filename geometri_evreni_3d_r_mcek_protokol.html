@@ -1,0 +1,2355 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Geometri Evreni 3D: Örümcek Protokolü</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&family=JetBrains+Mono:wght@500;700&display=swap');
+        
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Fredoka', sans-serif;
+            background-color: #050914;
+            color: #f1f5f9;
+        }
+        #game-canvas {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+            z-index: 1;
+        }
+        /* Nişangah */
+        #crosshair {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            width: 26px;
+            height: 26px;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 10;
+            transition: transform 0.14s ease;
+        }
+        #crosshair::before, #crosshair::after {
+            content: '';
+            position: absolute;
+            background: rgba(255, 255, 255, 0.92);
+            box-shadow: 0 0 8px rgba(56, 189, 248, 0.9);
+            border-radius: 2px;
+        }
+        #crosshair::before { top: 11px; left: 0; width: 26px; height: 3px; }
+        #crosshair::after { top: 0; left: 11px; width: 3px; height: 26px; }
+        
+        .crosshair-grapple {
+            transform: translate(-50%, -50%) rotate(45deg) scale(1.25) !important;
+        }
+        .crosshair-grapple::before, .crosshair-grapple::after {
+            background: #facc15 !important;
+            box-shadow: 0 0 12px #f59e0b !important;
+        }
+
+        /* Hasar / Kan ve Parazit Vinyeti */
+        #damage-vignette {
+            position: fixed;
+            inset: 0;
+            background: radial-gradient(circle, transparent 45%, rgba(225, 29, 72, 0.72) 100%);
+            pointer-events: none;
+            z-index: 6;
+            opacity: 0;
+            transition: opacity 0.25s ease;
+        }
+        #underwater-tint {
+            position: fixed;
+            inset: 0;
+            background: radial-gradient(circle, rgba(14, 165, 233, 0.28) 0%, rgba(3, 105, 161, 0.68) 100%);
+            pointer-events: none;
+            z-index: 5;
+            opacity: 0;
+            transition: opacity 0.3s ease;
+        }
+
+        .glass-panel {
+            background: rgba(9, 15, 31, 0.84);
+            backdrop-filter: blur(14px);
+            border: 1.5px solid rgba(148, 163, 184, 0.25);
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+        }
+        .slot-active {
+            border-color: #facc15 !important;
+            background: rgba(250, 204, 21, 0.22) !important;
+            transform: translateY(-4px) scale(1.06);
+            box-shadow: 0 0 16px rgba(250, 204, 21, 0.45);
+        }
+        ::-webkit-scrollbar { width: 7px; }
+        ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.5); border-radius: 8px; }
+        ::-webkit-scrollbar-thumb { background: #38bdf8; border-radius: 8px; }
+    </style>
+</head>
+<body>
+
+    <canvas id="game-canvas"></canvas>
+    <div id="underwater-tint"></div>
+    <div id="damage-vignette"></div>
+    <div id="crosshair" class="hidden"></div>
+
+    <!-- ÜST HUD -->
+    <div id="hud-top" class="fixed top-3 left-3 right-3 z-20 flex flex-wrap justify-between items-start gap-2.5 pointer-events-none hidden">
+        <!-- Sol: Sağlık, Zırh, Mekanik Kol Durumu & İstatistikler -->
+        <div class="glass-panel rounded-2xl px-4 py-3 flex flex-col gap-2 min-w-[275px]">
+            <div class="flex items-center justify-between gap-3">
+                <span id="arm-tier-badge" class="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40 text-xs font-bold">
+                    🕷️ Mekanik Kol: MARK-I
+                </span>
+                <span id="time-label" class="text-xs text-slate-300 font-semibold">☀️ 08:30</span>
+            </div>
+
+            <!-- Can Barı -->
+            <div class="flex flex-col gap-1">
+                <div class="flex justify-between text-xs font-bold">
+                    <span class="text-rose-400">❤️ Sağlık & Zırh</span>
+                    <span id="hp-text" class="font-mono text-slate-200">100 / 100</span>
+                </div>
+                <div class="w-full h-2.5 bg-slate-900 rounded-full overflow-hidden border border-slate-700">
+                    <div id="hp-bar" class="h-full bg-gradient-to-r from-rose-500 to-emerald-400 transition-all duration-200" style="width: 100%"></div>
+                </div>
+            </div>
+
+            <!-- 4 Mekanik Kol Bütünlük Göstergesi -->
+            <div class="flex items-center justify-between text-xs bg-slate-900/75 px-2.5 py-1.5 rounded-xl border border-slate-700/60">
+                <span class="text-slate-300 font-semibold">Kollar:</span>
+                <div id="arm-status-icons" class="flex items-center gap-1.5 font-mono font-bold">
+                    <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">ÜS</span>
+                    <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">ÜD</span>
+                    <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">AS</span>
+                    <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">AD</span>
+                </div>
+            </div>
+
+            <!-- Kurtarılan Vatandaş, Ahlak & XP -->
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
+                <span id="rescued-label" class="text-sky-300">🧑 Kurtarılan: 0</span>
+                <span id="alignment-label" class="text-emerald-300">⚖️ Kahramanlık: 0</span>
+                <span id="xp-label" class="text-purple-300">⭐ SP: 1 (0/100)</span>
+            </div>
+        </div>
+
+        <!-- Orta: Aktif Görev Takip Kartı -->
+        <div id="quest-tracker" class="glass-panel rounded-2xl px-4 py-3 max-w-md w-full border-sky-400/40">
+            <div class="flex items-center justify-between gap-2">
+                <span id="quest-tag" class="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-bold uppercase tracking-wider">ANA HİKAYE #1</span>
+                <span id="quest-dist" class="font-mono text-xs font-bold text-amber-300">📍 0m</span>
+            </div>
+            <div id="quest-title" class="font-bold text-sm sm:text-base text-white mt-1">Görev Yükleniyor...</div>
+            <div id="quest-obj" class="text-xs text-slate-300 mt-0.5 leading-snug">Hedef açıklaması</div>
+            <div id="quest-progress-wrap" class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden mt-2 hidden">
+                <div id="quest-progress-bar" class="h-full bg-amber-400 transition-all" style="width: 0%"></div>
+            </div>
+        </div>
+
+        <!-- Sağ: Mini Harita & Hızlı Tuşlar -->
+        <div class="flex items-start gap-2.5">
+            <div class="glass-panel rounded-2xl px-3.5 py-2.5 text-[11px] text-slate-200 hidden lg:flex flex-col items-end gap-1">
+                <div class="font-bold text-amber-300">[M] Görev Haritası • [K] Skill Ağacı • [E] Envanter/Tezgah</div>
+                <div>[Sol Tık] Pençe Saldırısı • [R] Ağ Kancası • [C] Havada Takla</div>
+                <div class="text-cyan-300">[V] Şok Dalgası • [F] Etkileşim/Kurtar • [Shift] Depar</div>
+            </div>
+            <div class="glass-panel p-2 rounded-2xl flex flex-col items-center gap-1">
+                <canvas id="minimap-canvas" width="114" height="114" class="rounded-xl border border-slate-700"></canvas>
+                <span id="coords-label" class="text-[10px] font-mono text-slate-300">X:0 Z:0</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bildirim Toast -->
+    <div id="toast-box" class="fixed top-32 left-1/2 -translate-x-1/2 z-30 pointer-events-none transition-all duration-300 opacity-0 transform -translate-y-2">
+        <div id="toast-text" class="glass-panel px-5 py-2 rounded-full text-sm font-bold text-amber-200 border-amber-400/50"></div>
+    </div>
+
+    <!-- Etkileşim İpucu (Kurtarma / Sandık / Tezgah) -->
+    <div id="interact-prompt" class="fixed bottom-24 left-1/2 -translate-x-1/2 z-20 pointer-events-none hidden">
+        <div id="interact-text" class="glass-panel px-4 py-1.5 rounded-full text-xs sm:text-sm font-bold text-emerald-300 border-emerald-400/50">
+            [F] Etkileşime Geç
+        </div>
+    </div>
+
+    <!-- Alt 9 Slotluk Boş Başlayan Envanter Çubuğu -->
+    <div id="hud-hotbar" class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 pointer-events-none hidden">
+        <div id="held-item-name" class="px-3 py-0.5 rounded-full bg-slate-950/80 text-xs font-semibold text-slate-300 border border-slate-700/70">
+            Boş Slot (Mekanik Pençeler Hazır)
+        </div>
+        <div id="hotbar-slots" class="glass-panel p-1.5 rounded-2xl flex items-center gap-1.5"></div>
+    </div>
+
+    <!-- BAŞLANGIÇ MENÜSÜ -->
+    <div id="start-overlay" class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
+        <div class="glass-panel max-w-2xl w-full rounded-3xl p-6 sm:p-8 flex flex-col gap-5 border-sky-400/30">
+            <div class="text-center">
+                <div class="inline-block px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-bold uppercase tracking-widest mb-2">
+                    20 Görevli Hikaye • 20 Farklı Final • Mekanik Örümcek Kolları
+                </div>
+                <h1 class="text-3xl sm:text-5xl font-bold bg-gradient-to-r from-amber-300 via-sky-300 to-rose-400 bg-clip-text text-transparent">
+                    GEOMETRİ EVRENİ 3D
+                </h1>
+                <div class="text-sm sm:text-base font-bold text-sky-300 tracking-wider mt-1">ÖRÜMCEK PROTOKOLÜ</div>
+                <p class="text-slate-300 text-xs sm:text-sm mt-2 leading-relaxed">
+                    1km × 1km geometrik metropolde sırtındaki 4 eklemli mekanik örümcek kollarıyla gökdelenlere tırman, kanca at, düşman dronları parçala, havada taklalar atarak yeteneklerini geliştir ve verdiğin kararlarla 20 farklı sondan birine ulaş!
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-slate-900/75 p-4 rounded-2xl border border-slate-700/60 text-xs">
+                <div class="flex items-center gap-2"><span class="px-2 py-0.5 bg-slate-800 rounded font-bold text-amber-300">M TUŞU</span> <span>20 Görevli Etkileşimli Şehir Haritası</span></div>
+                <div class="flex items-center gap-2"><span class="px-2 py-0.5 bg-slate-800 rounded font-bold text-rose-400">SOL TIK</span> <span>Mekanik Kollarla Saldır / Parçala</span></div>
+                <div class="flex items-center gap-2"><span class="px-2 py-0.5 bg-slate-800 rounded font-bold text-sky-300">R TUŞU</span> <span>Ağ / Kanca Fırlat & Sallan</span></div>
+                <div class="flex items-center gap-2"><span class="px-2 py-0.5 bg-slate-800 rounded font-bold text-purple-300">C TUŞU</span> <span>Havada 360° Takla (+XP & Hız)</span></div>
+                <div class="flex items-center gap-2"><span class="px-2 py-0.5 bg-slate-800 rounded font-bold text-emerald-300">K TUŞU</span> <span>Yetenek Ağacı (Skill Geliştirme)</span></div>
+                <div class="flex items-center gap-2"><span class="px-2 py-0.5 bg-slate-800 rounded font-bold text-amber-300">E TUŞU</span> <span>9 Slot Envanter & Kol Üretim Tezgahı</span></div>
+            </div>
+
+            <button id="btn-play" class="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:from-amber-400 hover:to-rose-400 text-slate-950 font-extrabold text-lg sm:text-xl shadow-xl shadow-orange-500/25 transition transform hover:scale-[1.01] active:scale-95 cursor-pointer">
+                ▶ GÖREVE BAŞLA (METROPOL PROTOKOLÜ)
+            </button>
+        </div>
+    </div>
+
+    <!-- M TUŞU: ETKİLEŞİMLİ 20 GÖREVLİ ŞEHİR HARİTASI -->
+    <div id="map-modal" class="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-6 bg-slate-950/85 backdrop-blur-md hidden">
+        <div class="glass-panel max-w-5xl w-full max-h-[90vh] rounded-3xl p-5 flex flex-col gap-4 border-sky-400/40">
+            <div class="flex justify-between items-center border-b border-slate-700/70 pb-3">
+                <div>
+                    <h2 class="text-xl sm:text-2xl font-bold text-sky-300">🗺️ Metropol Taktik Haritası (1km × 1km)</h2>
+                    <p class="text-xs text-slate-300">Haritadaki görev ikonlarına tıklayarak detayları incele ve hedef işareti (Waypoint) koy.</p>
+                </div>
+                <button id="btn-close-map" class="px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 font-bold border border-rose-500/40 cursor-pointer">
+                    Kapat [M]
+                </button>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 overflow-y-auto">
+                <!-- Sol: Etkileşimli Harita Canvas -->
+                <div class="lg:col-span-7 flex flex-col items-center justify-center bg-slate-900/90 p-3 rounded-2xl border border-slate-700 relative">
+                    <canvas id="big-map-canvas" width="440" height="440" class="w-full max-w-[440px] aspect-square rounded-xl cursor-crosshair border border-slate-600"></canvas>
+                    <div class="flex flex-wrap justify-center gap-3 mt-2.5 text-[11px] font-semibold">
+                        <span class="flex items-center gap-1 text-amber-300">🟡 Ana Hikaye</span>
+                        <span class="flex items-center gap-1 text-sky-300">🔵 Vatandaş Kurtarma</span>
+                        <span class="flex items-center gap-1 text-rose-400">🔴 Dron / Boss Tehdidi</span>
+                        <span class="flex items-center gap-1 text-emerald-300">🟢 Parça & Yan Görev</span>
+                    </div>
+                </div>
+
+                <!-- Sağ: Seçili Görev Detayı & 20 Görev Listesi -->
+                <div class="lg:col-span-5 flex flex-col gap-3">
+                    <div id="map-selected-card" class="p-4 rounded-2xl bg-slate-800/95 border border-amber-400/40 flex flex-col gap-2">
+                        <div class="flex items-center justify-between">
+                            <span id="map-sel-type" class="text-xs font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">GÖREV #1</span>
+                            <span id="map-sel-status" class="text-xs font-bold text-emerald-400">AKTİF</span>
+                        </div>
+                        <h3 id="map-sel-title" class="text-lg font-bold text-white">Görev Başlığı</h3>
+                        <p id="map-sel-desc" class="text-xs text-slate-300 leading-relaxed">Görev açıklaması...</p>
+                        <div id="map-sel-reward" class="text-xs font-semibold text-purple-300 bg-slate-900/80 p-2 rounded-lg">Ödül: +150 XP</div>
+                        <button id="btn-set-waypoint" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 font-bold text-sm text-white shadow cursor-pointer">
+                            📍 Bu Görevi Aktif Et & İşaretle
+                        </button>
+                    </div>
+
+                    <div class="text-xs font-bold text-slate-400 uppercase tracking-wider">Tüm Görevler (20 / 20)</div>
+                    <div id="mission-list-scroll" class="flex flex-col gap-1.5 max-h-[210px] overflow-y-auto pr-1"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- E TUŞU: 9 SLOTLUK ENVANTER & MEKANİK KOL ÜRETİM TEZGAHI -->
+    <div id="inventory-modal" class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md hidden">
+        <div class="glass-panel max-w-4xl w-full max-h-[90vh] rounded-3xl p-6 flex flex-col gap-4 border-amber-400/30">
+            <div class="flex justify-between items-center border-b border-slate-700/70 pb-3">
+                <div>
+                    <h2 class="text-2xl font-bold text-amber-300">🎒 Çanta (9 Slot) & Mekanik Kol Üretim Tezgahı</h2>
+                    <p class="text-xs text-slate-300">Yan görevlerden ve dronlardan topladığın parçalarla kopan kollarını onar ve üst seviye mekanik kollar üret!</p>
+                </div>
+                <button id="btn-close-inv" class="px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 font-bold border border-rose-500/40 cursor-pointer">
+                    Kapat [E]
+                </button>
+            </div>
+
+            <!-- 9 Slotluk Çanta Görünümü -->
+            <div class="bg-slate-900/75 p-4 rounded-2xl border border-slate-700/60">
+                <div class="flex justify-between items-center mb-2">
+                    <span class="text-xs font-bold text-sky-300 uppercase">Envanter Çantası (9 Slot - Başlangıçta Boş)</span>
+                    <button id="btn-use-selected" class="px-3 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/40 text-emerald-300 text-xs font-bold border border-emerald-500/40 cursor-pointer">
+                        Seçili Eşyayı Kullan
+                    </button>
+                </div>
+                <div id="modal-inv-slots" class="grid grid-cols-3 sm:grid-cols-9 gap-2"></div>
+            </div>
+
+            <!-- Üretim Tezgahı Tarifleri -->
+            <div class="text-xs font-bold text-amber-300 uppercase tracking-wider">⚒️ Mekanik Kol & Ekipman Üretim Tezgahı</div>
+            <div id="crafting-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3 overflow-y-auto pr-1"></div>
+        </div>
+    </div>
+
+    <!-- K TUŞU: YETENEK AĞACI (SKILL TREE) -->
+    <div id="skill-modal" class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md hidden">
+        <div class="glass-panel max-w-3xl w-full max-h-[88vh] rounded-3xl p-6 flex flex-col gap-4 border-purple-400/40">
+            <div class="flex justify-between items-center border-b border-slate-700/70 pb-3">
+                <div>
+                    <h2 class="text-2xl font-bold text-purple-300">🧬 Örümcek Protokolü Yetenek Ağacı</h2>
+                    <p class="text-xs text-slate-300">Havada takla atarak (<span class="text-amber-300 font-bold">C</span>) ve görev tamamlayarak kazandığın Skill Puanlarını harca.</p>
+                </div>
+                <div class="flex items-center gap-3">
+                    <span id="modal-sp-badge" class="px-3 py-1.5 rounded-xl bg-purple-500/25 text-purple-200 font-bold text-sm border border-purple-400/50">
+                        Kullanılabilir SP: 1
+                    </span>
+                    <button id="btn-close-skill" class="px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 font-bold border border-rose-500/40 cursor-pointer">
+                        Kapat [K]
+                    </button>
+                </div>
+            </div>
+
+            <div id="skill-list" class="grid grid-cols-1 sm:grid-cols-2 gap-3 overflow-y-auto pr-1"></div>
+        </div>
+    </div>
+
+    <!-- HİKAYE KARAR PENCERESİ (MORAL CHOICE) -->
+    <div id="choice-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-lg hidden">
+        <div class="glass-panel max-w-xl w-full rounded-3xl p-6 sm:p-8 flex flex-col gap-5 border-amber-400/50">
+            <div class="text-center">
+                <span class="px-3 py-1 rounded-full bg-rose-500/20 text-rose-300 text-xs font-bold uppercase tracking-widest">
+                    ⚠️ KRİTİK HİKAYE KARARI
+                </span>
+                <h2 id="choice-title" class="text-2xl font-bold text-white mt-2">Karar Anı</h2>
+                <p id="choice-desc" class="text-sm text-slate-300 mt-2 leading-relaxed">Açıklama</p>
+            </div>
+            <div class="flex flex-col gap-3">
+                <button id="btn-choice-a" class="p-4 rounded-2xl bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-left transition cursor-pointer">
+                    <div id="choice-a-title" class="font-bold text-sky-300 text-base">Seçenek A</div>
+                    <div id="choice-a-sub" class="text-xs text-slate-300 mt-1">Etki</div>
+                </button>
+                <button id="btn-choice-b" class="p-4 rounded-2xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-left transition cursor-pointer">
+                    <div id="choice-b-title" class="font-bold text-rose-300 text-base">Seçenek B</div>
+                    <div id="choice-b-sub" class="text-xs text-slate-300 mt-1">Etki</div>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 20 FARKLI SON EKRANI (ENDING SCREEN) -->
+    <div id="ending-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/95 backdrop-blur-xl hidden">
+        <div class="glass-panel max-w-2xl w-full rounded-3xl p-6 sm:p-8 flex flex-col gap-5 border-amber-400/60 text-center">
+            <div class="inline-block mx-auto px-4 py-1 rounded-full bg-amber-500/25 text-amber-300 text-xs font-bold uppercase tracking-widest">
+                🏆 OYUN TAMAMLANDI • SON <span id="ending-number">1 / 20</span>
+            </div>
+            <h2 id="ending-title" class="text-3xl sm:text-4xl font-extrabold bg-gradient-to-r from-amber-300 via-sky-300 to-emerald-300 bg-clip-text text-transparent">
+                FİNAL BAŞLIĞI
+            </h2>
+            <p id="ending-story" class="text-sm sm:text-base text-slate-200 leading-relaxed bg-slate-900/80 p-5 rounded-2xl border border-slate-700">
+                Final hikayesi...
+            </p>
+            <div id="ending-stats" class="grid grid-cols-3 gap-2 text-xs font-bold bg-slate-900/60 p-3 rounded-xl"></div>
+            <button onclick="location.reload()" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-sky-500 text-slate-950 font-extrabold text-base cursor-pointer">
+                🔄 Yeni Bir Hikaye ve Farklı Seçimlerle Tekrar Oyna
+            </button>
+        </div>
+    </div>
+
+    <script>
+    // =========================================================================
+    // 1. WEB AUDIO API SENTETİK SES MOTORU (HARİCİ DOSYA YOK)
+    // =========================================================================
+    const SoundFX = {
+        ctx: null,
+        init() {
+            if (!this.ctx) {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (AudioCtx) this.ctx = new AudioCtx();
+            }
+        },
+        playTone(freqStart, freqEnd, duration, type = 'sawtooth', vol = 0.14) {
+            this.init();
+            if (!this.ctx) return;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freqStart, this.ctx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), this.ctx.currentTime + duration);
+            gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start();
+            osc.stop(this.ctx.currentTime + duration);
+        },
+        grapple() { this.playTone(620, 1450, 0.18, 'triangle', 0.16); },
+        slash() { this.playTone(340, 90, 0.15, 'sawtooth', 0.18); },
+        flip() { this.playTone(260, 740, 0.28, 'sine', 0.14); },
+        damage() { this.playTone(150, 42, 0.35, 'sawtooth', 0.25); },
+        levelUp() {
+            this.playTone(440, 660, 0.15, 'triangle', 0.16);
+            setTimeout(() => this.playTone(660, 880, 0.25, 'triangle', 0.16), 130);
+        }
+    };
+
+    // =========================================================================
+    // 2. OYUN DURUMU, 20 GÖREV, SKILL AĞACI, ÜRETİM VE 20 FİNAL VERİLERİ
+    // =========================================================================
+    const WORLD_SIZE = 1000;
+    const HALF_WORLD = WORLD_SIZE / 2;
+
+    const ARM_TIERS = [
+        { tier: 1, name: 'MARK-I Çelik', color: 0x334155, glow: 0xf59e0b, claw: 0x38bdf8, dmg: 28, speedMult: 1.0 },
+        { tier: 2, name: 'MARK-II Titanyum', color: 0x64748b, glow: 0x38bdf8, claw: 0x22d3ee, dmg: 46, speedMult: 1.25 },
+        { tier: 3, name: 'MARK-III Plazma', color: 0x312e81, glow: 0xc084fc, claw: 0xf472b6, dmg: 72, speedMult: 1.50 },
+        { tier: 4, name: 'MARK-IV Omega Kuantum', color: 0x78350f, glow: 0xfacc15, claw: 0xfef08a, dmg: 110, speedMult: 1.80 }
+    ];
+
+    const CRAFT_RECIPES = [
+        {
+            id: 'repair_arm',
+            name: 'Mekanik Kol Onarım Kiti',
+            icon: '🦾',
+            desc: 'Kopmuş olan 1 mekanik örümcek kolunu yeniden gövdeye monte eder.',
+            req: { titanium: 1, cable: 1 },
+            reqText: '1x Titanyum Alaşım + 1x Nano Kablo',
+            type: 'repair'
+        },
+        {
+            id: 'medkit',
+            name: 'Biyo-Jel Zırh & Sağlık Kiti',
+            icon: '💊',
+            desc: 'Çantana eklenir. Kullanıldığında +65 Sağlık yeniler.',
+            req: { biogel: 1, cable: 1 },
+            reqText: '1x Biyo-Jel + 1x Nano Kablo',
+            type: 'item',
+            itemData: { id: 'medkit', name: 'Biyo-Jel Sağlık Kiti', icon: '💊', desc: '+65 Can Yeniler' }
+        },
+        {
+            id: 'upgrade_mk2',
+            name: 'Mekanik Kol: MARK-II (Titanyum)',
+            icon: '⚡',
+            desc: 'Kolları Titanyum alaşımla güçlendirir. Hasar: 46 | Tırmanma Hızı: +25%',
+            req: { titanium: 2, cable: 2 },
+            reqText: '2x Titanyum Alaşım + 2x Nano Kablo',
+            type: 'tier',
+            targetTier: 2
+        },
+        {
+            id: 'upgrade_mk3',
+            name: 'Mekanik Kol: MARK-III (Plazma)',
+            icon: '🔮',
+            desc: 'Plazma kesici pençeler ekler. Hasar: 72 | Tırmanma Hızı: +50%',
+            req: { plasma: 2, titanium: 2 },
+            reqText: '2x Plazma Kristali + 2x Titanyum Alaşım',
+            type: 'tier',
+            targetTier: 3
+        },
+        {
+            id: 'upgrade_mk4',
+            name: 'Mekanik Kol: MARK-IV (Omega Kuantum)',
+            icon: '👑',
+            desc: 'Nihai Kuantum Örümcek Kolları! Hasar: 110 | Tırmanma & Kanca: +80%',
+            req: { quantum: 2, plasma: 2 },
+            reqText: '2x Kuantum Çekirdeği + 2x Plazma Kristali',
+            type: 'tier',
+            targetTier: 4
+        }
+    ];
+
+    const SKILL_TREE_DATA = [
+        { id: 'climb_speed', name: 'Tırmanma & Ağ Motoru', desc: 'Duvar tırmanışı ve ağ salınım hızını %20 artırır.', maxLvl: 4, cost: 1, icon: '🕷️' },
+        { id: 'claw_damage', name: 'Yüksek Frekanslı Pençe', desc: 'Mekanik kol saldırı hasarını +15 artırır.', maxLvl: 4, cost: 1, icon: '⚔️' },
+        { id: 'acrobatics', name: 'Akrobasi Ustası (C Taklası)', desc: 'Havada takla atınca kazanılan XP ve hız ivmesini artırır.', maxLvl: 3, cost: 1, icon: '🌀' },
+        { id: 'armor_plating', name: 'Geometrik Zırh Kaplaması', desc: 'Maksimum sağlığı +30 artırır ve kol kopma direnci verir.', maxLvl: 3, cost: 1, icon: '🛡️' },
+        { id: 'shockwave', name: 'Elektromanyetik Şok Dalgası [V]', desc: '[V] tuşuyla etraftaki tüm dronları savuran alan saldırısı açar.', maxLvl: 1, cost: 2, icon: '💥' }
+    ];
+
+    // 20 GÖREV (Ana Hikaye, Vatandaş Kurtarma, Dron/Boss Saldırısı, Parça Toplama)
+    const MISSIONS = [
+        { id: 1, type: 'story', title: '1. Protokol Uyanışı', x: 18, z: 38, mode: 'reach', desc: 'Manhattan Merkez Kulesi önündeki sinyal noktasına ulaş ve mekanik kollarını kalibre et.', rewardXp: 80, rewardLoot: { titanium: 1, cable: 1 } },
+        { id: 2, type: 'rescue', title: '2. Bulvar Kazası Kurtarması', x: 76, z: 65, mode: 'rescue', count: 2, desc: 'Çöken gökdelen iskelesinin altında kalan 2 vatandaşı [F] tuşuyla kurtar.', rewardXp: 100, rewardLoot: { biogel: 1, cable: 1 } },
+        { id: 3, type: 'combat', title: '3. Gözcü Dron İstilası', x: -55, z: 95, mode: 'combat', enemies: 3, boss: false, desc: 'Central Park üzerindeki 3 adet Oktahedron Gözcü Dronu mekanik kollarınla parçala.', rewardXp: 120, rewardLoot: { titanium: 2 } },
+        { id: 4, type: 'salvage', title: '4. Hudson Köprüsü Enkazı', x: -225, z: 22, mode: 'salvage', desc: 'Hudson Asma Köprüsü üzerindeki gizli Titanyum ve Nano Kablo sandığını al.', rewardXp: 90, rewardLoot: { titanium: 2, cable: 2 } },
+        { id: 5, type: 'story', title: '5. Gökdelen Zirvesi Sinyali', x: 114, z: 114, mode: 'reach_high', minY: 45, desc: 'Mekanik kollarınla doğudaki gökdelenin çatısına (45m+) tırman ve vericiyi incele.', rewardXp: 140, rewardLoot: { plasma: 1 },
+          choice: {
+              title: 'Verici Şifresi Çözüldü!',
+              desc: 'Kötücül Vektör Yapay Zekası şehir şebekesine sızıyor. Veriyi halka mı açıklayacaksın yoksa gizlice gücünü mü emeceksin?',
+              aTitle: '🛡️ Şehir Polisine ve Halka Açıkla (+25 Kahramanlık)',
+              aSub: 'Vatandaşlar tahliye edilir, kahramanlık itibarın yükselir.',
+              aHero: 25, aRescue: 2,
+              bTitle: '⚡ Enerji Şebekesini Kollarına Aktar (-20 Kaos, +1 Plazma)',
+              bSub: 'Güç kazanırsın ama şehirde elektrik kesintisi yaşanır.',
+              bHero: -20, bLoot: { plasma: 1 }
+          }
+        },
+        { id: 6, type: 'rescue', title: '6. Central Park Mahsur Kalanlar', x: -15, z: 125, mode: 'rescue', count: 3, desc: 'Park göleti çevresinde dronlardan kaçan 3 vatandaşı güvenli bölgeye çıkar.', rewardXp: 130, rewardLoot: { biogel: 2 } },
+        { id: 7, type: 'story', title: '7. Çekirdek Patlaması & Pusu!', x: 152, z: 190, mode: 'ambush', enemies: 4, severArm: true, desc: 'DİKKAT: Vektör Dronları pusu kurdu! Çatışmada ağır darbe alıp 1 mekanik kolunu kaybedebilirsin!', rewardXp: 180, rewardLoot: { titanium: 2, cable: 2 } },
+        { id: 8, type: 'salvage', title: '8. Kuzey Ormanı Yedek Parçaları', x: 40, z: -230, mode: 'salvage', desc: 'Kuzey ormanındaki düşmüş kargo kapsülünden Titanyum ve Biyo-Jel topla.', rewardXp: 120, rewardLoot: { titanium: 2, biogel: 1, cable: 1 } },
+        { id: 9, type: 'combat', title: '9. Ağır Zırhlı Küp Muhafız', x: 190, z: 45, mode: 'combat', enemies: 1, boss: true, desc: 'Doğu finans bölgesini kapatan dev Küp Muhafız Bossunu yok et.', rewardXp: 200, rewardLoot: { plasma: 2, titanium: 1 } },
+        { id: 10, type: 'rescue', title: '10. Gökdelen Yangını Tahliyesi', x: -114, z: 152, mode: 'rescue', count: 4, desc: 'Batı kulesindeki 4 vatandaşı hızla kurtar!', rewardXp: 170, rewardLoot: { biogel: 2, cable: 1 } },
+        { id: 11, type: 'story', title: '11. Vektör Laboratuvarı Baskını', x: -152, z: -38, mode: 'combat', enemies: 4, boss: false, desc: 'Gizli araştırma tesisindeki güvenlik dronlarını temizle.', rewardXp: 190, rewardLoot: { quantum: 1, plasma: 1 },
+          choice: {
+              title: 'Kuantum Reaktörü Kararı',
+              desc: 'Reaktör aşırı ısınıyor! Sadece bir şeye vaktin var:',
+              aTitle: '🧑 Reaktörü Soğutup 5 Bilim İnsanını Kurtar (+30 Kahramanlık)',
+              aSub: '5 vatandaş kurtarılır, reaktör patlaması önlenir.',
+              aHero: 30, aRescue: 5,
+              bTitle: '💎 Kuantum Çekirdeklerini Sök ve Kaç (-25 Kaos, +2 Kuantum)',
+              bSub: 'Muazzam üretim malzemesi elde edersin ama tesis çöker.',
+              bHero: -25, bLoot: { quantum: 2 }
+          }
+        },
+        { id: 12, type: 'salvage', title: '12. Dağ Zirvesi Gözlemevi', x: -160, z: -340, mode: 'salvage', desc: 'Kuzeybatı karlı dağ zirvesindeki eski gözlemevinden Kuantum Çekirdeği al.', rewardXp: 180, rewardLoot: { quantum: 1, plasma: 1 } },
+        { id: 13, type: 'rescue', title: '13. Güney Limanı Konvoyu', x: 38, z: 275, mode: 'rescue', count: 3, desc: 'Güney bulvarında sıkışan 3 sivil aracı ve vatandaşları kurtar.', rewardXp: 160, rewardLoot: { biogel: 2, titanium: 1 } },
+        { id: 14, type: 'story', title: '14. Titanyum Pusu (İkinci Ağır Darbe)', x: 228, z: 228, mode: 'ambush', enemies: 5, severArm: true, desc: 'Vektör Avcı Filosu saldırdı! Hayatta kal ve dronları yok et (Kol hasarı riski yüksek!).', rewardXp: 230, rewardLoot: { quantum: 1, titanium: 2, cable: 2 } },
+        { id: 15, type: 'combat', title: '15. Piramit Yıkıcı Boss', x: -152, z: 228, mode: 'combat', enemies: 1, boss: true, desc: 'Güneybatı meydanındaki dev Piramit Yıkıcıyı parçala.', rewardXp: 250, rewardLoot: { quantum: 2, plasma: 1 } },
+        { id: 16, type: 'rescue', title: '16. Nehir Kıyısı Kurtarma Operasyonu', x: -200, z: 150, mode: 'rescue', count: 4, desc: 'Nehir kıyısındaki 4 vatandaşı dron ateşinden kurtar.', rewardXp: 200, rewardLoot: { biogel: 2, plasma: 1 } },
+        { id: 17, type: 'salvage', title: '17. Doğu Ormanı Gizli Sığınağı', x: 240, z: -280, mode: 'salvage', desc: 'Doğu ormanındaki gizli sığınaktan son Omega bileşenlerini topla.', rewardXp: 210, rewardLoot: { quantum: 2, cable: 2 } },
+        { id: 18, type: 'story', title: '18. Gökyüzü Kalesi Tırmanışı', x: 0, z: 190, mode: 'reach_high', minY: 75, desc: 'Şehrin en yüksek gökdeleninin (75m+) tepesine tırman ve ana kalkanı indir.', rewardXp: 260, rewardLoot: { quantum: 1, plasma: 2 } },
+        { id: 19, type: 'rescue', title: '19. Büyük Tahliye Öncesi Son Çağrı', x: 76, z: -76, mode: 'rescue', count: 5, desc: 'Final savaşı öncesi kuzey kapısındaki 5 vatandaşı güvenli bölgeye ulaştır.', rewardXp: 280, rewardLoot: { biogel: 3, quantum: 1 } },
+        { id: 20, type: 'story', title: '20. FİNAL: OMEGA VEKTÖR ÇEKİRDEĞİ', x: 0, z: 80, mode: 'combat', enemies: 2, boss: true, isFinal: true, desc: 'Central Park üzerindeki Omega Vektör Çekirdeğini ve muhafızını yok ederek şehrin kaderini belirle!', rewardXp: 500, rewardLoot: {},
+          choice: {
+              title: 'NİHAİ KADER SEÇİMİ',
+              desc: 'Omega Çekirdeği elinde! Tüm evrenin geometrisi senin kararını bekliyor:',
+              aTitle: '🌟 Çekirdeği Şehri İyileştirmek İçin Feda Et (+40 Kahramanlık)',
+              aSub: 'Tüm şehir onarılır, barış ve adalet çağı başlar.',
+              aHero: 40, aRescue: 5,
+              bTitle: '👑 Omega Gücünü Mekanik Kollarına Mühürle (-40 Kaos)',
+              bSub: 'Şehrin mutlak geometrik hükümdarı olursun.',
+              bHero: -40, bLoot: {}
+          }
+        }
+    ];
+
+    const GameState = {
+        isPlaying: false,
+        activeModal: null,
+        hp: 100,
+        maxHp: 100,
+        xp: 0,
+        sp: 1,
+        level: 1,
+        rescuedCount: 0,
+        heroism: 0, // + Kahramanlık, - Kaos
+        armTier: 1,
+        armIntact: [true, true, true, true], // ÜstSol, ÜstSağ, AltSol, AltSağ
+        materials: { titanium: 0, cable: 0, plasma: 0, quantum: 0, biogel: 0 },
+        inventory: new Array(9).fill(null), // Başlangıçta 9 boş slot
+        selectedSlot: 0,
+        skills: { climb_speed: 0, claw_damage: 0, acrobatics: 0, armor_plating: 0, shockwave: 0 },
+        currentMissionIdx: 0,
+        completedMissions: new Set(),
+        missionProgress: 0,
+        timeOfDay: 0.32,
+        waterLevel: -2.0,
+        inWater: false,
+        seed: 73.1
+    };
+
+    // Three.js Global Nesneleri
+    let scene, camera, renderer;
+    let sunLight, hemiLight, sunMesh, moonMesh, starField, waterMesh, waterUniforms;
+    let terrainMesh = null;
+    let cityColliders = [];
+    let worldMeshes = [];
+    let skyscraperMaterials = [];
+    let creatures = [];
+    let hoverCars = [];
+    let enemies = [];
+    let interactables = []; // Kurtarılacak vatandaşlar ve malzeme sandıkları
+    let particles = [];
+    let waypointBeacon = null;
+
+    const raycaster = new THREE.Raycaster();
+    const centerScreen = new THREE.Vector2(0, 0);
+    const keys = {};
+
+    const player = {
+        pos: new THREE.Vector3(0, 3.0, 12),
+        vel: new THREE.Vector3(0, 0, 0),
+        yaw: 0,
+        pitch: 0,
+        height: 2.3,
+        radius: 0.7,
+        onGround: false,
+        speed: 14,
+        sprintMult: 1.8,
+        jumpForce: 13.0,
+        flipAnim: 0,
+        isFlipping: false
+    };
+
+    const SpiderArms = {
+        enabled: true,
+        isClimbing: false,
+        wallNormal: new THREE.Vector3(),
+        wallDist: Infinity,
+        arms: [],
+        attackAnim: 0,
+        attackCooldown: 0,
+        grappleActive: false,
+        grapplePoint: new THREE.Vector3(),
+        grappleLength: 0,
+        grappleLine: null,
+        grappleClawMesh: null
+    };
+
+    // =========================================================================
+    // 3. PROSEDÜREL GÖKDELEN CAM DOKULARI VE YANSIMALI SU SHADER'I
+    // =========================================================================
+    function createSkyscraperTexture(baseHex, litHex) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 256;
+        canvas.height = 512;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = baseHex;
+        ctx.fillRect(0, 0, 256, 512);
+
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.5)';
+        for (let x = 0; x < 256; x += 32) ctx.fillRect(x, 0, 4, 512);
+
+        const rows = 24, cols = 8;
+        const cellW = 256 / cols, cellH = 512 / rows;
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+                const frac = Math.abs(Math.sin(r * 12.9898 + c * 78.233));
+                ctx.fillStyle = frac > 0.35 ? litHex : 'rgba(148, 163, 184, 0.2)';
+                ctx.fillRect(c * cellW + 6, r * cellH + 5, cellW - 12, cellH - 10);
+            }
+        }
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+    }
+
+    function createEmissiveWindowTexture(litHex) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 256;
+        canvas.height = 512;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, 256, 512);
+
+        const rows = 24, cols = 8;
+        const cellW = 256 / cols, cellH = 512 / rows;
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+                const frac = Math.abs(Math.sin(r * 12.9898 + c * 78.233));
+                if (frac > 0.48) {
+                    ctx.fillStyle = litHex;
+                    ctx.fillRect(c * cellW + 6, r * cellH + 5, cellW - 12, cellH - 10);
+                }
+            }
+        }
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+    }
+
+    function createReflectiveWater() {
+        waterUniforms = {
+            uTime: { value: 0 },
+            uSunDir: { value: new THREE.Vector3(0.5, 0.8, -0.3).normalize() },
+            uSunColor: { value: new THREE.Color(0xfffbeb) },
+            uSkyTopColor: { value: new THREE.Color(0x38bdf8) },
+            uSkyHorizonColor: { value: new THREE.Color(0xbae6fd) },
+            uDeepWaterColor: { value: new THREE.Color(0x0369a1) },
+            uShallowWaterColor: { value: new THREE.Color(0x06b6d4) }
+        };
+
+        const waterMat = new THREE.ShaderMaterial({
+            uniforms: waterUniforms,
+            transparent: true,
+            vertexShader: `
+                uniform float uTime;
+                varying vec3 vWorldPos;
+                void main() {
+                    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+                    float w1 = sin(worldPosition.x * 0.14 + uTime * 1.6) * cos(worldPosition.z * 0.14 + uTime * 1.3) * 0.15;
+                    float w2 = sin((worldPosition.x + worldPosition.z) * 0.28 - uTime * 2.2) * 0.08;
+                    worldPosition.y += w1 + w2;
+                    vWorldPos = worldPosition.xyz;
+                    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+                }
+            `,
+            fragmentShader: `
+                uniform float uTime;
+                uniform vec3 uSunDir;
+                uniform vec3 uSunColor;
+                uniform vec3 uSkyTopColor;
+                uniform vec3 uSkyHorizonColor;
+                uniform vec3 uDeepWaterColor;
+                uniform vec3 uShallowWaterColor;
+                varying vec3 vWorldPos;
+                void main() {
+                    float nx = cos(vWorldPos.x * 0.25 + uTime * 1.8) * 0.12 + sin(vWorldPos.z * 0.45 - uTime * 2.4) * 0.08;
+                    float nz = sin(vWorldPos.z * 0.25 + uTime * 1.5) * 0.12 + cos(vWorldPos.x * 0.42 + uTime * 2.1) * 0.08;
+                    vec3 normal = normalize(vec3(nx, 1.0, nz));
+                    vec3 viewDir = normalize(cameraPosition - vWorldPos);
+                    float fresnel = clamp(pow(1.0 - max(dot(viewDir, normal), 0.0), 3.2) * 0.85 + 0.12, 0.0, 1.0);
+                    vec3 reflDir = reflect(-viewDir, normal);
+                    vec3 reflectionColor = mix(uSkyHorizonColor, uSkyTopColor, clamp(reflDir.y * 1.5, 0.0, 1.0));
+                    vec3 baseWater = mix(uDeepWaterColor, uShallowWaterColor, 0.35 + 0.2 * sin(vWorldPos.x * 0.05 + uTime * 0.5));
+                    vec3 halfVec = normalize(uSunDir + viewDir);
+                    float spec = pow(max(dot(normal, halfVec), 0.0), 180.0);
+                    vec3 finalColor = mix(baseWater, reflectionColor, fresnel) + (uSunColor * spec * 2.2);
+                    gl_FragColor = vec4(finalColor, 0.85);
+                }
+            `
+        });
+
+        const waterGeo = new THREE.PlaneGeometry(1400, 1400, 110, 110);
+        waterGeo.rotateX(-Math.PI / 2);
+        waterMesh = new THREE.Mesh(waterGeo, waterMat);
+        waterMesh.position.y = GameState.waterLevel;
+        scene.add(waterMesh);
+    }
+
+    // =========================================================================
+    // 4. 1KM x 1KM METROPOL, CENTRAL PARK VE DAĞ/ORMAN ARAZİSİ
+    // =========================================================================
+    function getBiomeAt(x, z) {
+        if (Math.abs(x) < 68 && z > 35 && z < 165) return 'park';
+        if (Math.abs(x) < 310 && z > -150 && z < 340) return 'city';
+        return 'forest';
+    }
+
+    function getTerrainHeight(x, z) {
+        const maxEdge = Math.max(Math.abs(x), Math.abs(z));
+        if (maxEdge > 465) return -6.5;
+        if (x > -245 && x < -205 && z > -220 && z < 360) return -5.2; // Hudson Nehri
+
+        const n = Math.sin(x * 0.015 + GameState.seed) * Math.cos(z * 0.015 + GameState.seed);
+        const biome = getBiomeAt(x, z);
+
+        if (biome === 'city') return 0.2;
+        if (biome === 'park') {
+            if (Math.hypot(x - 10, z - 100) < 25) return -3.8;
+            return 0.45 + n * 0.5;
+        }
+        let h = 1.6 + n * 2.4;
+        if (z < -220) {
+            const mf = Math.min(1.0, (-220 - z) / 210);
+            h += mf * (18 + Math.abs(Math.sin(x * 0.02)) * 22);
+        }
+        return h;
+    }
+
+    function buildWorld() {
+        // 1km x 1km Zemin
+        const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 190, 190);
+        geo.rotateX(-Math.PI / 2);
+        const pos = geo.attributes.position;
+        const colors = [];
+        const c = new THREE.Color();
+
+        for (let i = 0; i < pos.count; i++) {
+            const x = pos.getX(i), z = pos.getZ(i);
+            const y = getTerrainHeight(x, z);
+            pos.setY(i, y);
+            const biome = getBiomeAt(x, z);
+            if (y < GameState.waterLevel + 0.3) c.setHex(0xeab308);
+            else if (biome === 'city') c.setHex(0x1e293b);
+            else if (y < 11) c.setRGB(0.11, 0.72, 0.27);
+            else if (y < 22) c.setHex(0x64748b);
+            else c.setHex(0xf8fafc);
+            colors.push(c.r, c.g, c.b);
+        }
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        geo.computeVertexNormals();
+
+        terrainMesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true }));
+        terrainMesh.receiveShadow = true;
+        scene.add(terrainMesh);
+
+        // Gökdelenler & Yollar
+        const palettes = [
+            { base: '#1e293b', lit: '#fde047', emissive: 0xfef08a },
+            { base: '#0f172a', lit: '#38bdf8', emissive: 0x7dd3fc },
+            { base: '#312e81', lit: '#f472b6', emissive: 0xf9a8d4 },
+            { base: '#1e3a8a', lit: '#34d399', emissive: 0x6ee7b7 }
+        ];
+        const bMats = palettes.map(p => {
+            const m = new THREE.MeshStandardMaterial({
+                map: createSkyscraperTexture(p.base, p.lit),
+                emissiveMap: createEmissiveWindowTexture(p.lit),
+                emissive: new THREE.Color(p.emissive),
+                emissiveIntensity: 0.15,
+                roughness: 0.25,
+                metalness: 0.65
+            });
+            skyscraperMaterials.push(m);
+            return m;
+        });
+
+        const roadMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.8 });
+        const blockSpacing = 38;
+
+        for (let x = -285; x <= 285; x += blockSpacing) {
+            if (x > -250 && x < -200) continue;
+            const r = new THREE.Mesh(new THREE.PlaneGeometry(10, 480), roadMat);
+            r.rotation.x = -Math.PI / 2;
+            r.position.set(x, 0.24, 95);
+            scene.add(r);
+            worldMeshes.push(r);
+        }
+        for (let z = -130; z <= 320; z += blockSpacing) {
+            const r = new THREE.Mesh(new THREE.PlaneGeometry(580, 10), roadMat);
+            r.rotation.x = -Math.PI / 2;
+            r.position.set(0, 0.25, z);
+            scene.add(r);
+            worldMeshes.push(r);
+        }
+
+        // Hudson Köprüsü
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(56, 1.2, 12), new THREE.MeshStandardMaterial({ color: 0x334155 }));
+        deck.position.set(-225, 2.8, 22);
+        scene.add(deck);
+        worldMeshes.push(deck);
+
+        let bIdx = 0;
+        for (let bx = -266; bx <= 266; bx += blockSpacing) {
+            for (let bz = -111; bz <= 301; bz += blockSpacing) {
+                const cx = bx + blockSpacing / 2, cz = bz + blockSpacing / 2;
+                if (Math.abs(cx) < 68 && cz > 35 && cz < 165) continue;
+                if (cx > -252 && cx < -198) continue;
+                if (Math.hypot(cx, cz - 12) < 24) continue;
+
+                bIdx++;
+                const dist = Math.hypot(cx, cz - 80);
+                const hf = Math.max(0.25, 1.0 - dist / 360);
+                const h = 26 + hf * (45 + ((bIdx * 37) % 75));
+                const w = 16 + ((bIdx * 13) % 8);
+                const d = 16 + ((bIdx * 19) % 8);
+                const mat = bMats[bIdx % bMats.length];
+
+                const mesh = bIdx % 5 === 0
+                    ? new THREE.Mesh(new THREE.CylinderGeometry(w * 0.55, w * 0.58, h, 16), mat)
+                    : new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+                mesh.position.set(cx, 0.2 + h / 2, cz);
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                scene.add(mesh);
+                worldMeshes.push(mesh);
+
+                cityColliders.push({
+                    minX: cx - w / 2, maxX: cx + w / 2,
+                    minY: 0.2, maxY: 0.2 + h,
+                    minZ: cz - d / 2, maxZ: cz + d / 2
+                });
+            }
+        }
+
+        // Central Park & Kuzey Ormanı Ağaçları
+        const treePos = [];
+        for (let i = 0; i < 360; i++) {
+            const inPark = i < 100;
+            const x = inPark ? (Math.random() - 0.5) * 120 : (Math.random() - 0.5) * 840;
+            const z = inPark ? (42 + Math.random() * 115) : (-440 + Math.random() * 270);
+            const y = getTerrainHeight(x, z);
+            if (y > GameState.waterLevel + 0.5 && y < 14) treePos.push({ x, y, z, s: 0.9 + Math.random() * 0.9 });
+        }
+        const trunkInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.3, 0.45, 3.2, 8), new THREE.MeshStandardMaterial({ color: 0x78350f }), treePos.length);
+        const crownInst = new THREE.InstancedMesh(new THREE.ConeGeometry(2.1, 4.8, 7), new THREE.MeshStandardMaterial({ color: 0x15803d, flatShading: true }), treePos.length);
+        const dummy = new THREE.Object3D();
+        treePos.forEach((p, i) => {
+            dummy.position.set(p.x, p.y + 1.6 * p.s, p.z);
+            dummy.scale.setScalar(p.s);
+            dummy.updateMatrix();
+            trunkInst.setMatrixAt(i, dummy.matrix);
+            dummy.position.set(p.x, p.y + 4.4 * p.s, p.z);
+            dummy.updateMatrix();
+            crownInst.setMatrixAt(i, dummy.matrix);
+        });
+        scene.add(trunkInst, crownInst);
+        worldMeshes.push(trunkInst, crownInst);
+
+        // NPC Vatandaşlar & Şehir Araçları
+        for (let i = 0; i < 28; i++) {
+            const npc = createGeometricHuman(i % 5 === 0 ? 0x1e3a8a : 0x3b82f6);
+            npc.mesh.position.set((Math.random() - 0.5) * 300, 0.2, -60 + Math.random() * 280);
+            scene.add(npc.mesh);
+            creatures.push(npc);
+        }
+        for (let i = 0; i < 18; i++) {
+            const car = new THREE.Mesh(
+                new THREE.BoxGeometry(2.1, 0.8, 4.2),
+                new THREE.MeshStandardMaterial({ color: i % 3 === 0 ? 0x38bdf8 : 0xfacc15, metalness: 0.4 })
+            );
+            car.position.set((-6 + (i % 13)) * 38, i % 3 === 0 ? 32 : 0.65, -100 + ((i * 45) % 400));
+            scene.add(car);
+            hoverCars.push({ mesh: car, speed: 15 + (i % 5) * 3, dirZ: i % 2 === 0 ? 1 : -1 });
+        }
+
+        // Waypoint Gökyüzü Işık Sütunu
+        const beaconGeo = new THREE.CylinderGeometry(1.4, 1.4, 320, 16, 1, true);
+        const beaconMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.35, side: THREE.DoubleSide });
+        waypointBeacon = new THREE.Mesh(beaconGeo, beaconMat);
+        scene.add(waypointBeacon);
+    }
+
+    function createGeometricHuman(colorHex) {
+        const g = new THREE.Group();
+        const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.95, 8), new THREE.MeshStandardMaterial({ color: colorHex }));
+        torso.position.y = 1.3;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 12), new THREE.MeshStandardMaterial({ color: 0xfed7aa }));
+        head.position.y = 2.02;
+        g.add(torso, head);
+        return {
+            mesh: g,
+            vel: new THREE.Vector3((Math.random() - 0.5) * 3, 0, (Math.random() - 0.5) * 3),
+            timer: Math.random() * 4
+        };
+    }
+
+    // =========================================================================
+    // 5. MEKANİK ÖRÜMCEK KOLLARI (4 EKLEMLİ, KOPABİLİR & YÜKSELTİLEBİLİR)
+    // =========================================================================
+    function initSpiderArms() {
+        const offsets = [
+            { x: -0.68, y: 0.36 }, // Üst Sol (0)
+            { x: 0.68, y: 0.36 },  // Üst Sağ (1)
+            { x: -0.78, y: -0.36 },// Alt Sol (2)
+            { x: 0.78, y: -0.36 }  // Alt Sağ (3)
+        ];
+
+        offsets.forEach((off, idx) => {
+            const armMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.85, roughness: 0.22 });
+            const jointMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.8 });
+            const clawMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.9 });
+
+            const seg1 = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 1.1, 10), armMat);
+            const joint1 = new THREE.Mesh(new THREE.OctahedronGeometry(0.11), jointMat);
+            const seg2 = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.055, 1.1, 10), armMat);
+
+            const clawGroup = new THREE.Group();
+            for (let c = 0; c < 3; c++) {
+                const prong = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.26, 4), clawMat);
+                const ang = (c * Math.PI * 2) / 3;
+                prong.position.set(Math.cos(ang) * 0.06, 0.1, Math.sin(ang) * 0.06);
+                prong.rotation.z = -Math.cos(ang) * 0.35;
+                prong.rotation.x = Math.sin(ang) * 0.35;
+                clawGroup.add(prong);
+            }
+
+            scene.add(seg1, joint1, seg2, clawGroup);
+            SpiderArms.arms.push({ offset: off, idx, seg1, joint1, seg2, clawGroup, armMat, jointMat, clawMat });
+        });
+
+        const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+        SpiderArms.grappleLine = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0xfacc15 }));
+        SpiderArms.grappleLine.visible = false;
+        scene.add(SpiderArms.grappleLine);
+
+        SpiderArms.grappleClawMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.45), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+        SpiderArms.grappleClawMesh.visible = false;
+        scene.add(SpiderArms.grappleClawMesh);
+    }
+
+    function refreshArmTierVisuals() {
+        const tierData = ARM_TIERS[GameState.armTier - 1];
+        SpiderArms.arms.forEach(a => {
+            a.armMat.color.setHex(tierData.color);
+            a.jointMat.color.setHex(tierData.glow);
+            a.jointMat.emissive.setHex(tierData.glow);
+            a.clawMat.color.setHex(tierData.claw);
+            a.clawMat.emissive.setHex(tierData.claw);
+        });
+        document.getElementById('arm-tier-badge').textContent = `🕷️ Mekanik Kol: ${tierData.name}`;
+        updateArmHUD();
+    }
+
+    function updateArmHUD() {
+        const labels = ['ÜS', 'ÜD', 'AS', 'AD'];
+        const container = document.getElementById('arm-status-icons');
+        container.innerHTML = GameState.armIntact.map((ok, idx) =>
+            ok
+                ? `<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">${labels[idx]}</span>`
+                : `<span class="px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-400 border border-rose-500/50 line-through">${labels[idx]}</span>`
+        ).join('');
+    }
+
+    function checkWallProximity() {
+        const intactCount = GameState.armIntact.filter(Boolean).length;
+        if (!SpiderArms.enabled || intactCount === 0) {
+            SpiderArms.isClimbing = false;
+            return;
+        }
+        const reachDist = 2.4;
+        let closestDist = reachDist;
+        let foundNormal = null;
+
+        for (let i = 0; i < cityColliders.length; i++) {
+            const b = cityColliders[i];
+            if (player.pos.y - player.height > b.maxY + 0.5 || player.pos.y < b.minY - 1.0) continue;
+            const cx = Math.max(b.minX, Math.min(b.maxX, player.pos.x));
+            const cz = Math.max(b.minZ, Math.min(b.maxZ, player.pos.z));
+            const dx = player.pos.x - cx, dz = player.pos.z - cz;
+            const d = Math.hypot(dx, dz);
+            if (d < closestDist && d > 0.001) {
+                closestDist = d;
+                foundNormal = new THREE.Vector3(dx / d, 0, dz / d);
+            }
+        }
+        if (foundNormal) {
+            SpiderArms.isClimbing = true;
+            SpiderArms.wallNormal.copy(foundNormal);
+            SpiderArms.wallDist = closestDist;
+        } else {
+            SpiderArms.isClimbing = false;
+        }
+    }
+
+    function launchSpiderGrapple() {
+        if (!GameState.isPlaying || GameState.activeModal) return;
+        const intactCount = GameState.armIntact.filter(Boolean).length;
+        if (intactCount === 0) {
+            showToast('❌ Tüm mekanik kolların hasarlı! Envanterden [E] onar!');
+            return;
+        }
+
+        if (SpiderArms.grappleActive) {
+            SpiderArms.grappleActive = false;
+            SpiderArms.grappleLine.visible = false;
+            SpiderArms.grappleClawMesh.visible = false;
+            player.vel.y = Math.max(player.vel.y + 9, 15);
+            return;
+        }
+
+        raycaster.setFromCamera(centerScreen, camera);
+        const hits = raycaster.intersectObjects(worldMeshes, true);
+        if (hits.length > 0 && hits[0].distance <= 175 && hits[0].distance >= 4) {
+            SpiderArms.grappleActive = true;
+            SpiderArms.grapplePoint.copy(hits[0].point);
+            SpiderArms.grappleLength = hits[0].distance * 0.86;
+            SpiderArms.grappleLine.visible = true;
+            SpiderArms.grappleClawMesh.visible = true;
+            SpiderArms.grappleClawMesh.position.copy(hits[0].point);
+            SoundFX.grapple();
+        } else {
+            showToast('⚠️ Kanca menzilinde (175m) bir gökdelene nişan al!');
+        }
+    }
+
+    function performClawAttack() {
+        if (!GameState.isPlaying || GameState.activeModal || SpiderArms.attackCooldown > 0) return;
+        const intactCount = GameState.armIntact.filter(Boolean).length;
+        if (intactCount === 0) {
+            showToast('❌ Kolların kopuk! Saldırı yapılamıyor!');
+            return;
+        }
+
+        SpiderArms.attackAnim = 1.0;
+        SpiderArms.attackCooldown = 0.35;
+        SoundFX.slash();
+
+        const tierData = ARM_TIERS[GameState.armTier - 1];
+        const skillBonus = GameState.skills.claw_damage * 15;
+        const intactRatio = intactCount / 4;
+        const totalDamage = Math.round((tierData.dmg + skillBonus) * intactRatio);
+
+        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+        let hitAny = false;
+
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            const en = enemies[i];
+            const toEnemy = new THREE.Vector3().subVectors(en.mesh.position, player.pos);
+            const dist = toEnemy.length();
+            if (dist <= 6.2 && toEnemy.normalize().dot(forward) > 0.45) {
+                hitAny = true;
+                en.hp -= totalDamage;
+                en.vel.addScaledVector(forward, 14);
+                spawnParticles(en.mesh.position, 0xfacc15, 10);
+                showToast(`⚔️ Pençe Darbesi: -${totalDamage} Hasar!`);
+
+                if (en.hp <= 0) {
+                    spawnParticles(en.mesh.position, 0xf43f5e, 20);
+                    scene.remove(en.mesh);
+                    enemies.splice(i, 1);
+                    onEnemyDefeated();
+                }
+            }
+        }
+        if (!hitAny && !player.onGround) {
+            // Havada saldırı ileri hafif atılım verir
+            player.vel.addScaledVector(forward, 5);
+        }
+    }
+
+    function performShockwave() {
+        if (!GameState.isPlaying || GameState.activeModal) return;
+        if (GameState.skills.shockwave < 1) {
+            showToast('🔒 Şok Dalgası kilidi kapalı! [K] Yetenek Ağacından aç.');
+            return;
+        }
+        SoundFX.damage();
+        spawnParticles(player.pos, 0x38bdf8, 28);
+        let hitCount = 0;
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            const en = enemies[i];
+            const dist = en.mesh.position.distanceTo(player.pos);
+            if (dist <= 16) {
+                hitCount++;
+                en.hp -= 85;
+                const pushDir = new THREE.Vector3().subVectors(en.mesh.position, player.pos).normalize();
+                en.vel.addScaledVector(pushDir, 24);
+                en.vel.y = 10;
+                if (en.hp <= 0) {
+                    scene.remove(en.mesh);
+                    enemies.splice(i, 1);
+                    onEnemyDefeated();
+                }
+            }
+        }
+        showToast(`💥 Elektromanyetik Şok Dalgası! (${hitCount} Düşman Savruldu)`);
+    }
+
+    function positionCylinderBetween(mesh, p1, p2) {
+        const dir = new THREE.Vector3().subVectors(p2, p1);
+        const len = dir.length();
+        mesh.position.copy(p1).addScaledVector(dir, 0.5);
+        mesh.scale.set(1, len / 1.1, 1);
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    }
+
+    function updateSpiderArmsVisuals(dt, timeNow) {
+        if (SpiderArms.attackCooldown > 0) SpiderArms.attackCooldown -= dt;
+        if (SpiderArms.attackAnim > 0) SpiderArms.attackAnim = Math.max(0, SpiderArms.attackAnim - dt * 4.2);
+
+        const camForward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+        const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+        const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+
+        SpiderArms.arms.forEach((arm, i) => {
+            const isIntact = GameState.armIntact[i];
+            arm.seg1.visible = arm.joint1.visible = arm.seg2.visible = arm.clawGroup.visible = isIntact;
+            if (!isIntact) return;
+
+            const shoulder = camera.position.clone()
+                .addScaledVector(camRight, arm.offset.x * 0.75)
+                .addScaledVector(camUp, arm.offset.y * 0.65 - 0.15)
+                .addScaledVector(camForward, -0.25);
+
+            const clawTarget = new THREE.Vector3();
+            const walkPhase = timeNow * 0.009 + i * 1.57;
+
+            if (SpiderArms.attackAnim > 0) {
+                const lunge = Math.sin(SpiderArms.attackAnim * Math.PI) * 1.65;
+                clawTarget.copy(camera.position)
+                    .addScaledVector(camRight, arm.offset.x * 0.45)
+                    .addScaledVector(camUp, arm.offset.y * 0.45)
+                    .addScaledVector(camForward, 1.1 + lunge);
+            } else if (SpiderArms.grappleActive && i === 1) {
+                clawTarget.copy(camera.position)
+                    .addScaledVector(camRight, 0.55)
+                    .addScaledVector(camUp, 0.25)
+                    .addScaledVector(camForward, 1.4);
+            } else if (SpiderArms.isClimbing) {
+                clawTarget.copy(camera.position)
+                    .addScaledVector(SpiderArms.wallNormal, -(SpiderArms.wallDist - 0.15))
+                    .addScaledVector(camRight, arm.offset.x * 1.15 + Math.cos(walkPhase) * 0.18)
+                    .addScaledVector(camUp, arm.offset.y * 1.1 + Math.sin(walkPhase) * 0.35);
+            } else {
+                const swayX = Math.sin(timeNow * 0.0025 + i) * 0.08;
+                const swayY = Math.cos(timeNow * 0.003 + i * 1.3) * 0.08;
+                clawTarget.copy(camera.position)
+                    .addScaledVector(camRight, arm.offset.x * 1.18 + swayX)
+                    .addScaledVector(camUp, arm.offset.y * 0.92 + swayY - 0.12)
+                    .addScaledVector(camForward, 1.05);
+            }
+
+            const elbow = shoulder.clone().lerp(clawTarget, 0.52)
+                .addScaledVector(camRight, arm.offset.x * 0.55)
+                .addScaledVector(camUp, arm.offset.y * 0.45 + 0.18);
+
+            positionCylinderBetween(arm.seg1, shoulder, elbow);
+            arm.joint1.position.copy(elbow);
+            positionCylinderBetween(arm.seg2, elbow, clawTarget);
+            arm.clawGroup.position.copy(clawTarget);
+            arm.clawGroup.lookAt(clawTarget.clone().add(clawTarget.clone().sub(elbow)));
+        });
+
+        if (SpiderArms.grappleActive) {
+            const handOrigin = camera.position.clone()
+                .addScaledVector(camRight, 0.55)
+                .addScaledVector(camUp, 0.25)
+                .addScaledVector(camForward, 1.4);
+            SpiderArms.grappleLine.geometry.setFromPoints([handOrigin, SpiderArms.grapplePoint]);
+        }
+    }
+
+    // =========================================================================
+    // 6. GÖREV SİSTEMİ (20 GÖREV), DÜŞMANLAR, KURTARMA, SEÇİMLER & 20 FİNAL
+    // =========================================================================
+    function clearMissionEntities() {
+        enemies.forEach(e => scene.remove(e.mesh));
+        enemies = [];
+        interactables.forEach(it => scene.remove(it.mesh));
+        interactables = [];
+    }
+
+    function activateMission(idx) {
+        GameState.currentMissionIdx = idx;
+        GameState.missionProgress = 0;
+        clearMissionEntities();
+
+        const m = MISSIONS[idx];
+        if (!m) return;
+
+        const gy = Math.max(0.2, getTerrainHeight(m.x, m.z));
+        if (waypointBeacon) {
+            waypointBeacon.position.set(m.x, gy + 160, m.z);
+        }
+
+        // Görev türüne göre 3D sahneye düşman veya kurtarılacak vatandaş/sandık yerleştir
+        if (m.mode === 'combat' || m.mode === 'ambush') {
+            for (let i = 0; i < m.enemies; i++) {
+                const isBoss = m.boss && i === 0;
+                const en = createEnemyDrone(isBoss);
+                const ang = (i / m.enemies) * Math.PI * 2;
+                const rad = isBoss ? 0 : 10 + i * 3;
+                en.mesh.position.set(m.x + Math.cos(ang) * rad, gy + (isBoss ? 3.5 : 2.5), m.z + Math.sin(ang) * rad);
+                scene.add(en.mesh);
+                enemies.push(en);
+            }
+            if (m.severArm) {
+                // Pusuda ağır yara ve kol kopma olayı!
+                setTimeout(() => {
+                    if (GameState.currentMissionIdx === idx && !GameState.completedMissions.has(m.id)) {
+                        triggerHeavyInjuryAndArmLoss();
+                    }
+                }, 2200);
+            }
+        } else if (m.mode === 'rescue') {
+            for (let i = 0; i < m.count; i++) {
+                const citizen = createTrappedCitizen();
+                const ang = (i / m.count) * Math.PI * 2;
+                citizen.mesh.position.set(m.x + Math.cos(ang) * 7, gy, m.z + Math.sin(ang) * 7);
+                scene.add(citizen.mesh);
+                interactables.push(citizen);
+            }
+        } else if (m.mode === 'salvage') {
+            const crate = createSupplyCrate(m.rewardLoot);
+            crate.mesh.position.set(m.x, gy + 0.75, m.z);
+            scene.add(crate.mesh);
+            interactables.push(crate);
+        }
+
+        updateQuestHUD();
+        showToast(`📍 Aktif Görev: ${m.title}`);
+    }
+
+    function createEnemyDrone(isBoss) {
+        const g = new THREE.Group();
+        const scale = isBoss ? 2.6 : 1.0;
+        const core = new THREE.Mesh(
+            isBoss ? new THREE.DodecahedronGeometry(1.4) : new THREE.OctahedronGeometry(0.95),
+            new THREE.MeshStandardMaterial({ color: isBoss ? 0x991b1b : 0xe11d48, metalness: 0.7, roughness: 0.2 })
+        );
+        const ring = new THREE.Mesh(
+            new THREE.TorusGeometry(1.35 * (isBoss ? 1.5 : 1), 0.12, 10, 24),
+            new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+        );
+        ring.rotation.x = Math.PI / 2;
+        g.add(core, ring);
+
+        return {
+            mesh: g,
+            isBoss,
+            hp: isBoss ? 320 : 85,
+            maxHp: isBoss ? 320 : 85,
+            vel: new THREE.Vector3(),
+            attackTimer: 1.5 + Math.random()
+        };
+    }
+
+    function createTrappedCitizen() {
+        const g = new THREE.Group();
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.25, 1.0, 8), new THREE.MeshStandardMaterial({ color: 0x38bdf8 }));
+        body.position.y = 0.5;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.25, 12, 12), new THREE.MeshStandardMaterial({ color: 0xfed7aa }));
+        head.position.y = 1.25;
+        const beaconRing = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.06, 8, 24), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+        beaconRing.rotation.x = Math.PI / 2;
+        beaconRing.position.y = 0.1;
+        g.add(body, head, beaconRing);
+        return { mesh: g, kind: 'citizen', collected: false };
+    }
+
+    function createSupplyCrate(loot) {
+        const g = new THREE.Group();
+        const box = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.3, 1.3), new THREE.MeshStandardMaterial({ color: 0x10b981, metalness: 0.5 }));
+        const wire = new THREE.Mesh(new THREE.OctahedronGeometry(1.1), new THREE.MeshBasicMaterial({ color: 0xfacc15, wireframe: true }));
+        g.add(box, wire);
+        return { mesh: g, kind: 'crate', loot, collected: false };
+    }
+
+    function triggerHeavyInjuryAndArmLoss() {
+        SoundFX.damage();
+        const vig = document.getElementById('damage-vignette');
+        vig.style.opacity = '1';
+        setTimeout(() => { vig.style.opacity = '0'; }, 900);
+
+        GameState.hp = Math.max(25, GameState.hp - 42);
+        updateHealthHUD();
+
+        // Sağlam olan kollardan birini kopar!
+        const intactIndices = GameState.armIntact.map((v, i) => v ? i : -1).filter(i => i !== -1);
+        if (intactIndices.length > 1) {
+            const lostIdx = intactIndices[intactIndices.length - 1];
+            GameState.armIntact[lostIdx] = false;
+            updateArmHUD();
+            showToast('💥 AĞIR DARBE! 1 Mekanik Örümcek Kolun Koptu! ([E] Tezgahından Onar)');
+        }
+    }
+
+    function damagePlayer(amount) {
+        const armorRed = GameState.skills.armor_plating * 3;
+        const finalDmg = Math.max(4, amount - armorRed);
+        GameState.hp = Math.max(0, GameState.hp - finalDmg);
+        SoundFX.damage();
+
+        const vig = document.getElementById('damage-vignette');
+        vig.style.opacity = '0.85';
+        setTimeout(() => { vig.style.opacity = '0'; }, 300);
+
+        if (GameState.hp <= 0) {
+            GameState.hp = GameState.maxHp;
+            player.pos.set(0, 4, 12);
+            player.vel.set(0, 0, 0);
+            showToast('🏥 Acil Tahliye: Merkez Üsse Döndün ve İyileştin!');
+        }
+        updateHealthHUD();
+    }
+
+    function onEnemyDefeated() {
+        const m = MISSIONS[GameState.currentMissionIdx];
+        addXP(45);
+        // Düşman dronlardan rastgele malzeme düşer
+        const drops = ['titanium', 'cable', 'plasma'];
+        const pick = drops[Math.floor(Math.random() * drops.length)];
+        addMaterial(pick, 1);
+
+        if (m && (m.mode === 'combat' || m.mode === 'ambush')) {
+            GameState.missionProgress++;
+            updateQuestHUD();
+            if (enemies.length === 0) {
+                completeCurrentMission();
+            }
+        }
+    }
+
+    function handleInteractKey() {
+        if (!GameState.isPlaying || GameState.activeModal) return;
+        for (let i = interactables.length - 1; i >= 0; i--) {
+            const it = interactables[i];
+            if (it.collected) continue;
+            if (it.mesh.position.distanceTo(player.pos) <= 5.5) {
+                it.collected = true;
+                scene.remove(it.mesh);
+                interactables.splice(i, 1);
+
+                if (it.kind === 'citizen') {
+                    GameState.rescuedCount++;
+                    GameState.heroism += 10;
+                    GameState.missionProgress++;
+                    SoundFX.levelUp();
+                    showToast(`🧑 Vatandaş Kurtarıldı! (+10 Kahramanlık)`);
+                    updateStatsHUD();
+                    updateQuestHUD();
+                    const m = MISSIONS[GameState.currentMissionIdx];
+                    if (m && m.mode === 'rescue' && GameState.missionProgress >= m.count) {
+                        completeCurrentMission();
+                    }
+                } else if (it.kind === 'crate') {
+                    SoundFX.levelUp();
+                    showToast('📦 Malzeme Sandığı Açıldı!');
+                    if (it.loot) {
+                        Object.entries(it.loot).forEach(([k, v]) => addMaterial(k, v));
+                    }
+                    const m = MISSIONS[GameState.currentMissionIdx];
+                    if (m && m.mode === 'salvage') {
+                        completeCurrentMission();
+                    }
+                }
+                return;
+            }
+        }
+    }
+
+    function completeCurrentMission() {
+        const m = MISSIONS[GameState.currentMissionIdx];
+        if (!m || GameState.completedMissions.has(m.id)) return;
+
+        GameState.completedMissions.add(m.id);
+        addXP(m.rewardXp);
+        if (m.rewardLoot) {
+            Object.entries(m.rewardLoot).forEach(([k, v]) => addMaterial(k, v));
+        }
+        SoundFX.levelUp();
+        showToast(`🏆 Görev Tamamlandı: ${m.title}`);
+
+        if (m.choice) {
+            openChoiceModal(m.choice, () => advanceAfterMission(m));
+        } else {
+            advanceAfterMission(m);
+        }
+    }
+
+    function advanceAfterMission(m) {
+        if (m.isFinal || GameState.completedMissions.size >= 20) {
+            triggerTwentyEndings();
+            return;
+        }
+        const nextIdx = MISSIONS.findIndex(ms => !GameState.completedMissions.has(ms.id));
+        if (nextIdx !== -1) {
+            activateMission(nextIdx);
+        } else {
+            triggerTwentyEndings();
+        }
+    }
+
+    // 20 FARKLI FİNAL HESAPLAYICI
+    function triggerTwentyEndings() {
+        GameState.activeModal = 'ending';
+        if (document.pointerLockElement) document.exitPointerLock();
+        document.getElementById('crosshair').classList.add('hidden');
+
+        const intactCount = GameState.armIntact.filter(Boolean).length;
+        const h = GameState.heroism;
+        const r = GameState.rescuedCount;
+        const tier = GameState.armTier;
+
+        // 0..19 arası 20 benzersiz final indeksi hesaplama
+        let endingIndex = 0;
+        if (h >= 75 && r >= 22 && tier === 4 && intactCount === 4) endingIndex = 0;
+        else if (h >= 75 && r >= 20) endingIndex = 1;
+        else if (h >= 50 && intactCount < 4) endingIndex = 2;
+        else if (h >= 50 && tier >= 3) endingIndex = 3;
+        else if (h >= 30 && r >= 15) endingIndex = 4;
+        else if (h >= 20 && tier === 4) endingIndex = 5;
+        else if (h >= 10 && r >= 10) endingIndex = 6;
+        else if (h >= 0 && intactCount === 4) endingIndex = 7;
+        else if (h >= 0 && intactCount <= 2) endingIndex = 8;
+        else if (h > -15 && tier >= 2) endingIndex = 9;
+        else if (h <= -65 && tier === 4) endingIndex = 10;
+        else if (h <= -65 && r < 5) endingIndex = 11;
+        else if (h <= -45 && tier >= 3) endingIndex = 12;
+        else if (h <= -45 && intactCount < 4) endingIndex = 13;
+        else if (h <= -30 && r >= 10) endingIndex = 14;
+        else if (h <= -20 && tier === 4) endingIndex = 15;
+        else if (h <= -15 && intactCount === 4) endingIndex = 16;
+        else if (r === 0) endingIndex = 17;
+        else if (intactCount === 1) endingIndex = 18;
+        else endingIndex = 19;
+
+        const ENDINGS_CATALOG = [
+            { title: 'SON 1: EFSANEVİ OMEGA KORUYUCU', story: '4 Omega Kuantum kolun sapasağlam, kurtardığın onlarca vatandaşın duasıyla Manhattan göklerinde efsaneleştin. Geometri Evreni sonsuz barışa kavuştu.' },
+            { title: 'SON 2: HALKIN ALTIN KAHRAMANI', story: 'Vektör Çekirdeğini şehir için feda ettin. Times Meydanı’na senin ve mekanik kollarının dev bir kristal heykeli dikildi.' },
+            { title: 'SON 3: YARALI AMA YENİLMEZ SAVAŞÇI', story: 'Kopuk mekanik kollarına rağmen asla pes etmedin. Fedakarlığın yeni nesil örümcek muhafızlarına ilham oldu.' },
+            { title: 'SON 4: PLAZMA ADALET BEKÇİSİ', story: 'Plazma kollarınla geceleri gökdelenlerin tepesinden şehri gözetlemeye devam ediyorsun. Suç oranı sıfıra indi.' },
+            { title: 'SON 5: METROPOLÜN KURTARICISI', story: 'Tahliye operasyonlarındaki üstün başarın sayesinde tek bir mahalle bile yıkılmadan kriz atlatıldı.' },
+            { title: 'SON 6: KUANTUM BİLİM ÖNCÜSÜ', story: 'Kuantum kollarının teknolojisini insanlıkla paylaştın; şehir uçan geometrik bahçelerle yeniden inşa edildi.' },
+            { title: 'SON 7: UMUT IŞIĞI', story: 'Zorlu kararların ortasında kalbinin sesini dinledin ve şehri karanlıktan çıkardın.' },
+            { title: 'SON 8: DENGELİ MUHAFIZ', story: 'Ne tamamen ışığa ne karanlığa kapıldın; 4 kolunla şehrin hassas dengesini koruyan gizemli gölge oldun.' },
+            { title: 'SON 9: EKSİK PARÇALARIN BEDELİ', story: 'Savaşta kaybettiğin kolların izini taşısan da şehri ayakta tutmayı başardın. Emekli olup genç mühendisleri eğitiyorsun.' },
+            { title: 'SON 10: TİTANYUM NÖBETÇİ', story: 'Titanyum zırhınla Hudson Köprüsü üzerinde nöbet tutmaya devam ediyorsun.' },
+            { title: 'SON 11: OMEGA GEOMETRİ İMPARATORU', story: 'Omega Çekirdeğini 4 Kuantum koluna mühürledin! Artık metropolün tek mutlak hükümdarı sensin.' },
+            { title: 'SON 12: KAOSUN KARANLIK EFENDİSİ', story: 'Sivilleri geride bırakıp tüm gücü kendinde topladın. Gökdelenler senin demir iraden altında titriyor.' },
+            { title: 'SON 13: PLAZMA DİKTATÖRÜ', story: 'Vektör yapay zekasını kendi mekanik kollarına bağladın; tüm dron ordusu artık senin emrinde.' },
+            { title: 'SON 14: İNTİKAMCI SİBER GÖLGE', story: 'Savaşta kopan kollarının öfkesiyle şehri sert kurallarla yöneten acımasız bir yargıca dönüştün.' },
+            { title: 'SON 15: TRAJİK ANTİ-KAHRAMAN', story: 'İnsanları kurtarmaya çalışsan da seçtiğin karanlık yöntemler yüzünden şehir senden hem korkuyor hem minnet duyuyor.' },
+            { title: 'SON 16: KUANTUM TEKİLLİK', story: 'Kuantum enerjisi bedenini saf geometriye dönüştürdü; artık gökdelenler arasında ışık hızında süzülen bir varlıksın.' },
+            { title: 'SON 17: SESSİZ SİBER HÜKÜMDAR', story: 'Şehrin kontrolünü sessizce ele geçirdin ve dış dünyayla tüm kapıları kapattın.' },
+            { title: 'SON 18: YALNIZ KURT PROTOKOLÜ', story: 'Kimseyi kurtarmadan sadece hayatta kalmaya odaklandın. Boş sokaklarda yankılanan tek ses metal pençelerin.' },
+            { title: 'SON 19: TEK KOLLU EFSANE', story: 'Sadece tek bir mekanik kolun kalmışken bile Omega Çekirdeğini devirmeyi başardın!' },
+            { title: 'SON 20: SONSUZ DÖNGÜ GEZGİNİ', story: '20 görevi tamamladın ve Kuzey Dağlarının zirvesinden yeni bir geometrik ufka doğru kanca atarak kayboldun.' }
+        ];
+
+        const chosen = ENDINGS_CATALOG[endingIndex];
+        document.getElementById('ending-number').textContent = `${endingIndex + 1} / 20`;
+        document.getElementById('ending-title').textContent = chosen.title;
+        document.getElementById('ending-story').textContent = chosen.story;
+        document.getElementById('ending-stats').innerHTML = `
+            <div class="p-2 rounded bg-slate-800 text-sky-300">Kurtarılan: ${r} Vatandaş</div>
+            <div class="p-2 rounded bg-slate-800 text-amber-300">Kahramanlık: ${h}</div>
+            <div class="p-2 rounded bg-slate-800 text-emerald-300">Kol: ${ARM_TIERS[tier - 1].name} (${intactCount}/4)</div>
+        `;
+        document.getElementById('ending-modal').classList.remove('hidden');
+    }
+
+    // =========================================================================
+    // 7. ENVANTER (9 BOŞ SLOT), ÜRETİM TEZGAHI VE SKILL AĞACI MANTIĞI
+    // =========================================================================
+    const MATERIAL_NAMES = {
+        titanium: { name: 'Titanyum Alaşım', icon: '🔩' },
+        cable: { name: 'Nano Kablo', icon: '🔌' },
+        plasma: { name: 'Plazma Kristali', icon: '🔮' },
+        quantum: { name: 'Kuantum Çekirdeği', icon: '💎' },
+        biogel: { name: 'Biyo-Jel', icon: '🧪' }
+    };
+
+    function addMaterial(matKey, amount) {
+        GameState.materials[matKey] = (GameState.materials[matKey] || 0) + amount;
+        const info = MATERIAL_NAMES[matKey];
+        // 9 slotluk çantada varsa üstüne ekle, yoksa boş slota koy
+        let slotIdx = GameState.inventory.findIndex(s => s && s.id === matKey);
+        if (slotIdx === -1) slotIdx = GameState.inventory.findIndex(s => s === null);
+        if (slotIdx !== -1) {
+            if (GameState.inventory[slotIdx]) {
+                GameState.inventory[slotIdx].count += amount;
+            } else {
+                GameState.inventory[slotIdx] = {
+                    id: matKey,
+                    name: info.name,
+                    icon: info.icon,
+                    count: amount,
+                    isMaterial: true
+                };
+            }
+        }
+        renderHotbar();
+    }
+
+    function addItemToSlot(itemObj) {
+        let slotIdx = GameState.inventory.findIndex(s => s && s.id === itemObj.id);
+        if (slotIdx !== -1) {
+            GameState.inventory[slotIdx].count = (GameState.inventory[slotIdx].count || 1) + 1;
+        } else {
+            slotIdx = GameState.inventory.findIndex(s => s === null);
+            if (slotIdx !== -1) {
+                GameState.inventory[slotIdx] = { ...itemObj, count: 1 };
+            }
+        }
+        renderHotbar();
+    }
+
+    function consumeMaterials(reqObj) {
+        for (const [k, v] of Object.entries(reqObj)) {
+            if ((GameState.materials[k] || 0) < v) return false;
+        }
+        for (const [k, v] of Object.entries(reqObj)) {
+            GameState.materials[k] -= v;
+            const sIdx = GameState.inventory.findIndex(s => s && s.id === k);
+            if (sIdx !== -1) {
+                GameState.inventory[sIdx].count -= v;
+                if (GameState.inventory[sIdx].count <= 0) GameState.inventory[sIdx] = null;
+            }
+        }
+        renderHotbar();
+        return true;
+    }
+
+    function useSelectedInventoryItem() {
+        const item = GameState.inventory[GameState.selectedSlot];
+        if (!item) {
+            showToast('⚠️ Seçili slot boş!');
+            return;
+        }
+        if (item.id === 'medkit') {
+            GameState.hp = Math.min(GameState.maxHp, GameState.hp + 65);
+            item.count--;
+            if (item.count <= 0) GameState.inventory[GameState.selectedSlot] = null;
+            updateHealthHUD();
+            renderHotbar();
+            if (GameState.activeModal === 'inventory') buildInventoryModalUI();
+            SoundFX.levelUp();
+            showToast('💊 Biyo-Jel Kiti kullanıldı (+65 Sağlık)!');
+        } else {
+            showToast(`ℹ️ ${item.name} üretim malzemesidir. Tezgahta kullan!`);
+        }
+    }
+
+    function addXP(amount) {
+        const mult = 1 + GameState.skills.acrobatics * 0.25;
+        GameState.xp += Math.round(amount * mult);
+        const needed = GameState.level * 100;
+        while (GameState.xp >= needed) {
+            GameState.xp -= needed;
+            GameState.level++;
+            GameState.sp++;
+            SoundFX.levelUp();
+            showToast(`🎉 SEVİYE ATLADIN! (Seviye ${GameState.level} • +1 Skill Puanı [K])`);
+        }
+        updateStatsHUD();
+    }
+
+    // =========================================================================
+    // 8. OYUNCU HAREKETİ, DUVAR TIRMANIŞI, HAVADA TAKLA (C) VE FİZİK
+    // =========================================================================
+    function resolveBuildingCollisions() {
+        for (let i = 0; i < cityColliders.length; i++) {
+            const b = cityColliders[i];
+            if (player.pos.y - player.height >= b.maxY - 0.2 || player.pos.y <= b.minY) continue;
+            const pad = player.radius;
+            if (player.pos.x > b.minX - pad && player.pos.x < b.maxX + pad &&
+                player.pos.z > b.minZ - pad && player.pos.z < b.maxZ + pad) {
+                const pL = Math.abs(player.pos.x - (b.minX - pad));
+                const pR = Math.abs((b.maxX + pad) - player.pos.x);
+                const pF = Math.abs(player.pos.z - (b.minZ - pad));
+                const pB = Math.abs((b.maxZ + pad) - player.pos.z);
+                const m = Math.min(pL, pR, pF, pB);
+                if (m === pL) player.pos.x = b.minX - pad;
+                else if (m === pR) player.pos.x = b.maxX + pad;
+                else if (m === pF) player.pos.z = b.minZ - pad;
+                else player.pos.z = b.maxZ + pad;
+            }
+        }
+    }
+
+    function triggerMidAirFlip() {
+        if (!GameState.isPlaying || GameState.activeModal) return;
+        if (player.onGround || SpiderArms.isClimbing) {
+            showToast('ℹ️ Havada takla [C] için önce zıpla veya kanca ile havalan!');
+            return;
+        }
+        if (player.isFlipping) return;
+
+        player.isFlipping = true;
+        player.flipAnim = 0;
+        SoundFX.flip();
+        const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+        player.vel.addScaledVector(forward, 9 + GameState.skills.acrobatics * 3);
+        player.vel.y = Math.max(player.vel.y + 4, 7);
+        addXP(20);
+        showToast('🌀 360° Akrobatik Takla! (+20 XP & Hız İvmesi)');
+    }
+
+    function updatePlayer(dt) {
+        if (!GameState.isPlaying || GameState.activeModal) return;
+
+        // Havada Takla Kamera Rotasyonu
+        let flipPitchOffset = 0;
+        if (player.isFlipping) {
+            player.flipAnim += dt * 2.6;
+            flipPitchOffset = -player.flipAnim * Math.PI * 2;
+            if (player.flipAnim >= 1.0) {
+                player.isFlipping = false;
+                player.flipAnim = 0;
+            }
+        }
+
+        camera.rotation.order = 'YXZ';
+        camera.rotation.y = player.yaw;
+        camera.rotation.x = player.pitch + flipPitchOffset;
+
+        const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+        const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+
+        const moveDir = new THREE.Vector3();
+        if (keys['KeyW']) moveDir.add(forward);
+        if (keys['KeyS']) moveDir.sub(forward);
+        if (keys['KeyD']) moveDir.add(right);
+        if (keys['KeyA']) moveDir.sub(right);
+        if (moveDir.lengthSq() > 0) moveDir.normalize();
+
+        const tierMult = ARM_TIERS[GameState.armTier - 1].speedMult;
+        const skillMult = 1 + GameState.skills.climb_speed * 0.18;
+        const intactFactor = Math.max(0.4, GameState.armIntact.filter(Boolean).length / 4);
+        const totalArmSpeedMult = tierMult * skillMult * intactFactor;
+
+        const currentSpeed = player.speed * (keys['ShiftLeft'] ? player.sprintMult : 1.0);
+        checkWallProximity();
+
+        const feetY = player.pos.y - player.height;
+        GameState.inWater = player.pos.y < GameState.waterLevel + 0.15;
+        const swimming = feetY < GameState.waterLevel - 0.35;
+        document.getElementById('underwater-tint').style.opacity = GameState.inWater ? '1' : '0';
+
+        if (SpiderArms.grappleActive) {
+            const toAnchor = new THREE.Vector3().subVectors(SpiderArms.grapplePoint, player.pos);
+            const dist = toAnchor.length();
+            const dir = toAnchor.normalize();
+            if (keys['Space']) {
+                player.vel.addScaledVector(dir, 52 * totalArmSpeedMult * dt);
+                SpiderArms.grappleLength = Math.max(3, dist - 26 * totalArmSpeedMult * dt);
+            } else {
+                player.vel.y -= 18 * dt;
+                player.vel.addScaledVector(moveDir, 18 * dt);
+                if (dist > SpiderArms.grappleLength) {
+                    player.vel.addScaledVector(dir, (dist - SpiderArms.grappleLength) * 15 * dt);
+                }
+            }
+            if (dist < 3.5) {
+                SpiderArms.grappleActive = false;
+                SpiderArms.grappleLine.visible = false;
+                SpiderArms.grappleClawMesh.visible = false;
+                player.vel.y = 13;
+            }
+        } else if (SpiderArms.isClimbing && !swimming) {
+            const climbSpeed = currentSpeed * 1.2 * totalArmSpeedMult;
+            const wallTangent = new THREE.Vector3(-SpiderArms.wallNormal.z, 0, SpiderArms.wallNormal.x);
+            let hSlide = (keys['KeyD'] ? 1 : 0) - (keys['KeyA'] ? 1 : 0);
+
+            player.vel.x = wallTangent.x * hSlide * climbSpeed - SpiderArms.wallNormal.x * 2.0;
+            player.vel.z = wallTangent.z * hSlide * climbSpeed - SpiderArms.wallNormal.z * 2.0;
+            player.vel.y = keys['KeyW'] ? climbSpeed : (keys['KeyS'] ? -climbSpeed : 0);
+
+            if (keys['Space']) {
+                SpiderArms.isClimbing = false;
+                player.vel.x = SpiderArms.wallNormal.x * 16 + forward.x * 6;
+                player.vel.z = SpiderArms.wallNormal.z * 16 + forward.z * 6;
+                player.vel.y = 16;
+                keys['Space'] = false;
+            }
+        } else if (swimming) {
+            player.vel.x = moveDir.x * currentSpeed * 0.72;
+            player.vel.z = moveDir.z * currentSpeed * 0.72;
+            player.vel.y = keys['Space'] ? 7.5 : (-1.5);
+        } else {
+            player.vel.x = moveDir.x * currentSpeed;
+            player.vel.z = moveDir.z * currentSpeed;
+            player.vel.y -= 24.0 * dt;
+            if (keys['Space'] && player.onGround) {
+                player.vel.y = player.jumpForce;
+                player.onGround = false;
+            }
+        }
+
+        player.pos.addScaledVector(player.vel, dt);
+        player.pos.x = Math.max(-485, Math.min(485, player.pos.x));
+        player.pos.z = Math.max(-485, Math.min(485, player.pos.z));
+
+        resolveBuildingCollisions();
+
+        let supportY = getTerrainHeight(player.pos.x, player.pos.z);
+        for (let i = 0; i < cityColliders.length; i++) {
+            const b = cityColliders[i];
+            if (player.pos.x >= b.minX - 0.3 && player.pos.x <= b.maxX + 0.3 &&
+                player.pos.z >= b.minZ - 0.3 && player.pos.z <= b.maxZ + 0.3) {
+                if (player.pos.y - player.height >= b.maxY - 1.2) supportY = Math.max(supportY, b.maxY);
+            }
+        }
+
+        if (player.pos.y - player.height <= supportY) {
+            player.pos.y = supportY + player.height;
+            if (player.vel.y < 0) player.vel.y = 0;
+            player.onGround = true;
+        } else {
+            player.onGround = false;
+        }
+
+        camera.position.copy(player.pos);
+        document.getElementById('coords-label').textContent = `X:${Math.round(player.pos.x)} Y:${Math.round(player.pos.y)} Z:${Math.round(player.pos.z)}`;
+
+        // Aktif Görev Mesafe & Tamamlama Kontrolü
+        const m = MISSIONS[GameState.currentMissionIdx];
+        if (m && !GameState.completedMissions.has(m.id)) {
+            const dist = Math.round(Math.hypot(player.pos.x - m.x, player.pos.z - m.z));
+            document.getElementById('quest-dist').textContent = `📍 ${dist}m`;
+            if (m.mode === 'reach' && dist < 8) completeCurrentMission();
+            if (m.mode === 'reach_high' && dist < 16 && player.pos.y >= m.minY) completeCurrentMission();
+        }
+
+        // Yakın Etkileşim İpucu
+        const nearIt = interactables.find(it => !it.collected && it.mesh.position.distanceTo(player.pos) <= 5.5);
+        const promptEl = document.getElementById('interact-prompt');
+        if (nearIt) {
+            promptEl.classList.remove('hidden');
+            document.getElementById('interact-text').textContent = nearIt.kind === 'citizen'
+                ? '[F] Vatandaşı Kurtar (+10 Kahramanlık)'
+                : '[F] Malzeme Sandığını Aç';
+        } else {
+            promptEl.classList.add('hidden');
+        }
+    }
+
+    function updateEntitiesAndCycle(dt) {
+        // Gün Döngüsü
+        GameState.timeOfDay = (GameState.timeOfDay + dt / 120) % 1.0;
+        const angle = (GameState.timeOfDay - 0.25) * Math.PI * 2;
+        const sunX = Math.cos(angle) * 350, sunY = Math.sin(angle) * 350, sunZ = -120;
+        sunLight.position.set(sunX, sunY, sunZ);
+        sunMesh.position.set(sunX, sunY, sunZ);
+        moonMesh.position.set(-sunX, -sunY, -sunZ);
+
+        const dayFactor = Math.max(0, Math.min(1, (Math.sin(angle) + 0.25) / 1.25));
+        const skyColor = new THREE.Color(0x060a16).lerp(new THREE.Color(0x38bdf8), dayFactor);
+        scene.background = skyColor;
+        scene.fog.color.copy(skyColor);
+        sunLight.intensity = dayFactor * 1.45;
+        hemiLight.intensity = 0.25 + dayFactor * 0.68;
+        starField.material.opacity = Math.max(0, 1 - dayFactor * 2.1);
+
+        if (waterUniforms) {
+            waterUniforms.uTime.value = performance.now() * 0.001;
+            waterUniforms.uSunDir.value.set(sunX, sunY, sunZ).normalize();
+            waterUniforms.uSkyTopColor.value.copy(skyColor);
+        }
+        skyscraperMaterials.forEach(m => m.emissiveIntensity = dayFactor < 0.38 ? 1.15 : 0.12);
+
+        const hrs = Math.floor(GameState.timeOfDay * 24);
+        const mins = Math.floor((GameState.timeOfDay * 24 - hrs) * 60);
+        document.getElementById('time-label').textContent = `${dayFactor > 0.35 ? '☀️' : '🌙'} ${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
+
+        // Düşman Dron Yapay Zekası
+        enemies.forEach(en => {
+            en.mesh.rotation.y += dt * 2.5;
+            const toPlayer = new THREE.Vector3().subVectors(player.pos, en.mesh.position);
+            const dist = toPlayer.length();
+            if (dist < 65 && dist > 3.2) {
+                toPlayer.normalize();
+                en.vel.lerp(toPlayer.multiplyScalar(en.isBoss ? 7 : 10), dt * 2);
+            }
+            en.mesh.position.addScaledVector(en.vel, dt);
+            en.vel.multiplyScalar(0.92);
+
+            en.attackTimer -= dt;
+            if (dist < 4.5 && en.attackTimer <= 0) {
+                en.attackTimer = 1.8;
+                damagePlayer(en.isBoss ? 22 : 12);
+            }
+        });
+
+        // Vatandaşlar & Araçlar
+        creatures.forEach(c => {
+            c.timer -= dt;
+            if (c.timer <= 0) {
+                c.timer = 3 + Math.random() * 3;
+                const a = Math.random() * Math.PI * 2;
+                c.vel.set(Math.cos(a) * 2.5, 0, Math.sin(a) * 2.5);
+            }
+            c.mesh.position.addScaledVector(c.vel, dt);
+            c.mesh.position.y = Math.max(0.2, getTerrainHeight(c.mesh.position.x, c.mesh.position.z));
+        });
+
+        hoverCars.forEach(car => {
+            car.mesh.position.z += car.speed * car.dirZ * dt;
+            if (car.mesh.position.z > 320) car.mesh.position.z = -130;
+            if (car.mesh.position.z < -130) car.mesh.position.z = 320;
+        });
+
+        for (let i = particles.length - 1; i >= 0; i--) {
+            const p = particles[i];
+            p.life -= dt;
+            if (p.life <= 0) { scene.remove(p.mesh); particles.splice(i, 1); continue; }
+            p.mesh.position.addScaledVector(p.vel, dt);
+            p.mesh.scale.setScalar(p.life);
+        }
+    }
+
+    function spawnParticles(pos, colorHex, count = 12) {
+        for (let i = 0; i < count; i++) {
+            const m = new THREE.Mesh(new THREE.TetrahedronGeometry(0.18), new THREE.MeshBasicMaterial({ color: colorHex }));
+            m.position.copy(pos);
+            scene.add(m);
+            particles.push({
+                mesh: m,
+                vel: new THREE.Vector3((Math.random() - 0.5) * 10, (Math.random() - 0.2) * 9, (Math.random() - 0.5) * 10),
+                life: 0.7
+            });
+        }
+    }
+
+    // =========================================================================
+    // 9. UI GÜNCELLEMELERİ, M HARİTASI, E ENVANTERİ & K SKILL AĞACI
+    // =========================================================================
+    let toastTimer = null;
+    function showToast(msg) {
+        const box = document.getElementById('toast-box');
+        document.getElementById('toast-text').textContent = msg;
+        box.classList.remove('opacity-0', '-translate-y-2');
+        box.classList.add('opacity-100', 'translate-y-0');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+            box.classList.remove('opacity-100', 'translate-y-0');
+            box.classList.add('opacity-0', '-translate-y-2');
+        }, 2600);
+    }
+
+    function updateHealthHUD() {
+        document.getElementById('hp-text').textContent = `${GameState.hp} / ${GameState.maxHp}`;
+        document.getElementById('hp-bar').style.width = `${Math.max(0, (GameState.hp / GameState.maxHp) * 100)}%`;
+    }
+
+    function updateStatsHUD() {
+        document.getElementById('rescued-label').textContent = `🧑 Kurtarılan: ${GameState.rescuedCount}`;
+        const alignEl = document.getElementById('alignment-label');
+        if (GameState.heroism >= 0) {
+            alignEl.textContent = `⚖️ Kahramanlık: +${GameState.heroism}`;
+            alignEl.className = 'text-emerald-300';
+        } else {
+            alignEl.textContent = `🔥 Kaos: ${GameState.heroism}`;
+            alignEl.className = 'text-rose-400';
+        }
+        document.getElementById('xp-label').textContent = `⭐ SP: ${GameState.sp} (${GameState.xp}/${GameState.level * 100})`;
+    }
+
+    function updateQuestHUD() {
+        const m = MISSIONS[GameState.currentMissionIdx];
+        if (!m) return;
+        const typeNames = { story: 'ANA HİKAYE', rescue: 'KURTARMA', combat: 'TEHDİT', salvage: 'PARÇA TOPLAMA', ambush: 'PUSU / TEHLİKE' };
+        document.getElementById('quest-tag').textContent = `${typeNames[m.type] || 'GÖREV'} #${m.id}`;
+        document.getElementById('quest-title').textContent = m.title;
+        document.getElementById('quest-obj').textContent = m.desc;
+
+        const progWrap = document.getElementById('quest-progress-wrap');
+        if (m.mode === 'rescue' || m.mode === 'combat' || m.mode === 'ambush') {
+            const total = m.mode === 'rescue' ? m.count : m.enemies;
+            progWrap.classList.remove('hidden');
+            document.getElementById('quest-progress-bar').style.width = `${Math.min(100, (GameState.missionProgress / total) * 100)}%`;
+        } else {
+            progWrap.classList.add('hidden');
+        }
+    }
+
+    function renderHotbar() {
+        const container = document.getElementById('hotbar-slots');
+        container.innerHTML = '';
+        GameState.inventory.forEach((item, idx) => {
+            const slot = document.createElement('div');
+            const isActive = idx === GameState.selectedSlot;
+            slot.className = `w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-900/85 border-2 border-slate-700 flex flex-col items-center justify-center relative transition-all ${isActive ? 'slot-active' : ''}`;
+            slot.innerHTML = item
+                ? `<span class="absolute top-0.5 left-1.5 text-[9px] font-bold text-slate-400">${idx + 1}</span>
+                   <span class="text-lg">${item.icon}</span>
+                   <span class="text-[10px] font-mono font-bold text-amber-300">x${item.count}</span>`
+                : `<span class="text-[10px] font-bold text-slate-600">${idx + 1}</span>`;
+            container.appendChild(slot);
+        });
+        const sel = GameState.inventory[GameState.selectedSlot];
+        document.getElementById('held-item-name').textContent = sel ? `${sel.name} (x${sel.count})` : 'Boş Slot (Mekanik Pençeler Hazır)';
+    }
+
+    // M Tuşu Etkileşimli Harita Çizimi
+    let selectedMapMissionIdx = 0;
+    function drawMapCanvas(canvasId, interactive) {
+        const canvas = document.getElementById(canvasId);
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        const w = canvas.width, h = canvas.height;
+
+        ctx.fillStyle = '#0284c7';
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#15803d';
+        ctx.fillRect(w * 0.04, h * 0.04, w * 0.92, h * 0.92);
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(w * 0.19, h * 0.35, w * 0.62, h * 0.49);
+        ctx.fillStyle = '#0284c7';
+        ctx.fillRect(w * 0.255, h * 0.28, w * 0.04, h * 0.58);
+        ctx.fillStyle = '#22c55e';
+        ctx.fillRect(w * 0.43, h * 0.535, w * 0.14, h * 0.13);
+
+        // 20 Görev İkonunu Haritada Çiz
+        const typeColors = { story: '#facc15', rescue: '#38bdf8', combat: '#f43f5e', ambush: '#f43f5e', salvage: '#34d399' };
+        MISSIONS.forEach((m, idx) => {
+            const mx = ((m.x + HALF_WORLD) / WORLD_SIZE) * w;
+            const mz = ((m.z + HALF_WORLD) / WORLD_SIZE) * h;
+            const done = GameState.completedMissions.has(m.id);
+            const isCurrent = idx === GameState.currentMissionIdx;
+
+            if (interactive || isCurrent) {
+                ctx.beginPath();
+                ctx.arc(mx, mz, interactive ? (idx === selectedMapMissionIdx ? 8 : 5.5) : 4.5, 0, Math.PI * 2);
+                ctx.fillStyle = done ? '#64748b' : (typeColors[m.type] || '#facc15');
+                ctx.fill();
+                if (idx === selectedMapMissionIdx && interactive) {
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                }
+            }
+        });
+
+        // Oyuncu Konumu
+        const px = ((player.pos.x + HALF_WORLD) / WORLD_SIZE) * w;
+        const pz = ((player.pos.z + HALF_WORLD) / WORLD_SIZE) * h;
+        ctx.save();
+        ctx.translate(px, pz);
+        ctx.rotate(-player.yaw);
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(0, -6);
+        ctx.lineTo(4.5, 5);
+        ctx.lineTo(-4.5, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+    }
+
+    function openMapModal() {
+        selectedMapMissionIdx = GameState.currentMissionIdx;
+        renderMapDetails(selectedMapMissionIdx);
+
+        const list = document.getElementById('mission-list-scroll');
+        list.innerHTML = '';
+        MISSIONS.forEach((m, idx) => {
+            const done = GameState.completedMissions.has(m.id);
+            const btn = document.createElement('button');
+            btn.className = `px-3 py-2 rounded-xl text-left text-xs flex items-center justify-between border cursor-pointer ${done ? 'bg-slate-900/50 border-slate-800 text-slate-500 line-through' : 'bg-slate-800/80 border-slate-700 text-slate-200 hover:border-sky-400'}`;
+            btn.innerHTML = `<span class="font-bold truncate">${m.title}</span><span>${done ? '✅' : '📍'}</span>`;
+            btn.onclick = () => {
+                selectedMapMissionIdx = idx;
+                renderMapDetails(idx);
+                drawMapCanvas('big-map-canvas', true);
+            };
+            list.appendChild(btn);
+        });
+
+        drawMapCanvas('big-map-canvas', true);
+        openModal('map');
+    }
+
+    function renderMapDetails(idx) {
+        const m = MISSIONS[idx];
+        const done = GameState.completedMissions.has(m.id);
+        document.getElementById('map-sel-type').textContent = `GÖREV #${m.id} • ${m.type.toUpperCase()}`;
+        document.getElementById('map-sel-status').textContent = done ? 'TAMAMLANDI ✅' : 'HAZIR';
+        document.getElementById('map-sel-title').textContent = m.title;
+        document.getElementById('map-sel-desc').textContent = m.desc;
+        document.getElementById('map-sel-reward').textContent = `Ödül: +${m.rewardXp} XP`;
+    }
+
+    function buildInventoryModalUI() {
+        const slotsWrap = document.getElementById('modal-inv-slots');
+        slotsWrap.innerHTML = '';
+        GameState.inventory.forEach((item, idx) => {
+            const el = document.createElement('button');
+            el.className = `h-16 rounded-xl bg-slate-800 border-2 flex flex-col items-center justify-center p-1 cursor-pointer ${GameState.selectedSlot === idx ? 'border-amber-400 bg-amber-500/15' : 'border-slate-700'}`;
+            el.innerHTML = item
+                ? `<span class="text-xl">${item.icon}</span><span class="text-[10px] font-bold truncate w-full text-center">${item.name}</span><span class="text-[10px] text-amber-300">x${item.count}</span>`
+                : `<span class="text-xs text-slate-600">Boş #${idx + 1}</span>`;
+            el.onclick = () => {
+                GameState.selectedSlot = idx;
+                renderHotbar();
+                buildInventoryModalUI();
+            };
+            slotsWrap.appendChild(el);
+        });
+
+        const craftGrid = document.getElementById('crafting-grid');
+        craftGrid.innerHTML = '';
+        CRAFT_RECIPES.forEach(rec => {
+            const canCraft = Object.entries(rec.req).every(([k, v]) => (GameState.materials[k] || 0) >= v);
+            const card = document.createElement('div');
+            card.className = 'p-4 rounded-2xl bg-slate-800/90 border border-slate-700 flex flex-col justify-between gap-2.5';
+            card.innerHTML = `
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span class="text-2xl">${rec.icon}</span>
+                        <h3 class="font-bold text-sm text-amber-300">${rec.name}</h3>
+                    </div>
+                    <p class="text-xs text-slate-300 mt-1">${rec.desc}</p>
+                    <div class="text-[11px] font-mono text-sky-300 mt-1.5 bg-slate-900/80 px-2 py-1 rounded">Gereken: ${rec.reqText}</div>
+                </div>
+                <button class="w-full py-2 rounded-xl font-bold text-xs transition cursor-pointer ${canCraft ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950' : 'bg-slate-700 text-slate-400 cursor-not-allowed'}">
+                    ${canCraft ? '⚒️ Üret / Uygula' : 'Yetersiz Malzeme'}
+                </button>
+            `;
+            card.querySelector('button').onclick = () => {
+                if (!canCraft) return;
+                if (rec.type === 'repair') {
+                    const brokenIdx = GameState.armIntact.findIndex(v => !v);
+                    if (brokenIdx === -1) {
+                        showToast('✅ Tüm mekanik kolların zaten sağlam!');
+                        return;
+                    }
+                    consumeMaterials(rec.req);
+                    GameState.armIntact[brokenIdx] = true;
+                    updateArmHUD();
+                    SoundFX.levelUp();
+                    showToast('🦾 Kopan Mekanik Kol Başarıyla Onarıldı!');
+                } else if (rec.type === 'tier') {
+                    if (GameState.armTier >= rec.targetTier) {
+                        showToast('ℹ️ Zaten bu veya daha üst bir kol seviyesindesin!');
+                        return;
+                    }
+                    consumeMaterials(rec.req);
+                    GameState.armTier = rec.targetTier;
+                    refreshArmTierVisuals();
+                    SoundFX.levelUp();
+                    showToast(`⚡ Mekanik Kollar ${ARM_TIERS[rec.targetTier - 1].name} Seviyesine Yükseltildi!`);
+                } else if (rec.type === 'item') {
+                    consumeMaterials(rec.req);
+                    addItemToSlot(rec.itemData);
+                    SoundFX.levelUp();
+                    showToast(`💊 ${rec.name} üretildi ve çantana eklendi!`);
+                }
+                buildInventoryModalUI();
+            };
+            craftGrid.appendChild(card);
+        });
+    }
+
+    function buildSkillModalUI() {
+        document.getElementById('modal-sp-badge').textContent = `Kullanılabilir SP: ${GameState.sp}`;
+        const list = document.getElementById('skill-list');
+        list.innerHTML = '';
+
+        SKILL_TREE_DATA.forEach(sk => {
+            const curLvl = GameState.skills[sk.id];
+            const isMax = curLvl >= sk.maxLvl;
+            const canBuy = !isMax && GameState.sp >= sk.cost;
+
+            const card = document.createElement('div');
+            card.className = 'p-4 rounded-2xl bg-slate-800/90 border border-purple-500/30 flex flex-col justify-between gap-2.5';
+            card.innerHTML = `
+                <div>
+                    <div class="flex items-center justify-between">
+                        <span class="font-bold text-sm text-purple-300">${sk.icon} ${sk.name}</span>
+                        <span class="text-xs font-mono font-bold text-amber-300">Seviye ${curLvl}/${sk.maxLvl}</span>
+                    </div>
+                    <p class="text-xs text-slate-300 mt-1">${sk.desc}</p>
+                </div>
+                <button class="w-full py-2 rounded-xl font-bold text-xs cursor-pointer ${isMax ? 'bg-emerald-600/30 text-emerald-300' : (canBuy ? 'bg-purple-600 hover:bg-purple-500 text-white' : 'bg-slate-700 text-slate-400')}">
+                    ${isMax ? '✅ Maksimum Seviye' : `⭐ Geliştir (${sk.cost} SP)`}
+                </button>
+            `;
+            card.querySelector('button').onclick = () => {
+                if (!canBuy) return;
+                GameState.sp -= sk.cost;
+                GameState.skills[sk.id]++;
+                if (sk.id === 'armor_plating') {
+                    GameState.maxHp += 30;
+                    GameState.hp += 30;
+                    updateHealthHUD();
+                }
+                SoundFX.levelUp();
+                updateStatsHUD();
+                buildSkillModalUI();
+                showToast(`🧬 ${sk.name} geliştirildi!`);
+            };
+            list.appendChild(card);
+        });
+    }
+
+    function openChoiceModal(choiceData, onDone) {
+        GameState.activeModal = 'choice';
+        if (document.pointerLockElement) document.exitPointerLock();
+        document.getElementById('crosshair').classList.add('hidden');
+
+        document.getElementById('choice-title').textContent = choiceData.title;
+        document.getElementById('choice-desc').textContent = choiceData.desc;
+        document.getElementById('choice-a-title').textContent = choiceData.aTitle;
+        document.getElementById('choice-a-sub').textContent = choiceData.aSub;
+        document.getElementById('choice-b-title').textContent = choiceData.bTitle;
+        document.getElementById('choice-b-sub').textContent = choiceData.bSub;
+
+        document.getElementById('choice-modal').classList.remove('hidden');
+
+        document.getElementById('btn-choice-a').onclick = () => {
+            GameState.heroism += choiceData.aHero || 0;
+            GameState.rescuedCount += choiceData.aRescue || 0;
+            updateStatsHUD();
+            document.getElementById('choice-modal').classList.add('hidden');
+            closeModalsAndLock();
+            onDone();
+        };
+        document.getElementById('btn-choice-b').onclick = () => {
+            GameState.heroism += choiceData.bHero || 0;
+            if (choiceData.bLoot) Object.entries(choiceData.bLoot).forEach(([k, v]) => addMaterial(k, v));
+            updateStatsHUD();
+            document.getElementById('choice-modal').classList.add('hidden');
+            closeModalsAndLock();
+            onDone();
+        };
+    }
+
+    function openModal(type) {
+        GameState.activeModal = type;
+        if (document.pointerLockElement) document.exitPointerLock();
+        document.getElementById('crosshair').classList.add('hidden');
+        document.getElementById('map-modal').classList.toggle('hidden', type !== 'map');
+        document.getElementById('inventory-modal').classList.toggle('hidden', type !== 'inventory');
+        document.getElementById('skill-modal').classList.toggle('hidden', type !== 'skill');
+    }
+
+    function closeModalsAndLock() {
+        GameState.activeModal = null;
+        ['map-modal', 'inventory-modal', 'skill-modal', 'start-overlay'].forEach(id => document.getElementById(id).classList.add('hidden'));
+        document.getElementById('hud-top').classList.remove('hidden');
+        document.getElementById('hud-hotbar').classList.remove('hidden');
+        document.getElementById('crosshair').classList.remove('hidden');
+        const canvas = document.getElementById('game-canvas');
+        if (canvas.requestPointerLock) canvas.requestPointerLock();
+    }
+
+    // =========================================================================
+    // 10. SAHNE BAŞLATMA VE KONTROL OLAYLARI
+    // =========================================================================
+    function initScene() {
+        const canvas = document.getElementById('game-canvas');
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x38bdf8);
+        scene.fog = new THREE.FogExp2(0x38bdf8, 0.0026);
+
+        camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.1, 750);
+        scene.add(camera);
+
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.12;
+
+        hemiLight = new THREE.HemisphereLight(0xffffff, 0x1e293b, 0.85);
+        scene.add(hemiLight);
+
+        sunLight = new THREE.DirectionalLight(0xfffbeb, 1.45);
+        sunLight.position.set(120, 220, -120);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.set(2048, 2048);
+        const d = 160;
+        sunLight.shadow.camera.left = -d;
+        sunLight.shadow.camera.right = d;
+        sunLight.shadow.camera.top = d;
+        sunLight.shadow.camera.bottom = -d;
+        scene.add(sunLight);
+
+        sunMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(16, 1), new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+        moonMesh = new THREE.Mesh(new THREE.DodecahedronGeometry(11), new THREE.MeshBasicMaterial({ color: 0xe2e8f0 }));
+        scene.add(sunMesh, moonMesh);
+
+        const starGeo = new THREE.BufferGeometry();
+        const starVerts = [];
+        for (let i = 0; i < 850; i++) {
+            const r = 490 + Math.random() * 70, th = Math.random() * Math.PI * 2, ph = Math.random() * Math.PI * 0.48;
+            starVerts.push(r * Math.sin(ph) * Math.cos(th), r * Math.cos(ph), r * Math.sin(ph) * Math.sin(th));
+        }
+        starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starVerts, 3));
+        starField = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 2.2, transparent: true, opacity: 0 }));
+        scene.add(starField);
+
+        createReflectiveWater();
+        buildWorld();
+        initSpiderArms();
+        renderHotbar();
+        updateArmHUD();
+        activateMission(0);
+    }
+
+    function setupEvents() {
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (document.pointerLockElement === document.getElementById('game-canvas') && !GameState.activeModal) {
+                player.yaw -= e.movementX * 0.0022;
+                player.pitch -= e.movementY * 0.0022;
+                player.pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, player.pitch));
+            }
+        });
+
+        document.addEventListener('pointerlockchange', () => {
+            const locked = document.pointerLockElement === document.getElementById('game-canvas');
+            if (!locked && GameState.isPlaying && !GameState.activeModal) {
+                GameState.isPlaying = false;
+                document.getElementById('start-overlay').classList.remove('hidden');
+                document.getElementById('crosshair').classList.add('hidden');
+            }
+        });
+
+        window.addEventListener('mousedown', (e) => {
+            if (document.pointerLockElement !== document.getElementById('game-canvas') || GameState.activeModal) return;
+            if (e.button === 0) performClawAttack();
+            else if (e.button === 1 || e.button === 2) { e.preventDefault(); launchSpiderGrapple(); }
+        });
+        window.addEventListener('contextmenu', e => e.preventDefault());
+
+        window.addEventListener('wheel', (e) => {
+            if (!GameState.isPlaying || GameState.activeModal) return;
+            GameState.selectedSlot = (GameState.selectedSlot + (e.deltaY > 0 ? 1 : 8)) % 9;
+            renderHotbar();
+        });
+
+        window.addEventListener('keydown', (e) => {
+            keys[e.code] = true;
+
+            if (e.code === 'KeyM') {
+                if (GameState.activeModal === 'map') closeModalsAndLock();
+                else if (GameState.isPlaying) openMapModal();
+            }
+            if (e.code === 'KeyE') {
+                if (GameState.activeModal === 'inventory') closeModalsAndLock();
+                else if (GameState.isPlaying) { buildInventoryModalUI(); openModal('inventory'); }
+            }
+            if (e.code === 'KeyK') {
+                if (GameState.activeModal === 'skill') closeModalsAndLock();
+                else if (GameState.isPlaying) { buildSkillModalUI(); openModal('skill'); }
+            }
+            if (e.code === 'KeyR' && GameState.isPlaying && !GameState.activeModal) launchSpiderGrapple();
+            if (e.code === 'KeyC' && GameState.isPlaying && !GameState.activeModal) triggerMidAirFlip();
+            if (e.code === 'KeyV' && GameState.isPlaying && !GameState.activeModal) performShockwave();
+            if (e.code === 'KeyF' && GameState.isPlaying && !GameState.activeModal) handleInteractKey();
+
+            if (e.code.startsWith('Digit')) {
+                const n = parseInt(e.code.replace('Digit', ''), 10);
+                if (n >= 1 && n <= 9) { GameState.selectedSlot = n - 1; renderHotbar(); }
+            }
+        });
+        window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+        // Büyük Harita Canvas Tıklama Etkileşimi
+        document.getElementById('big-map-canvas').addEventListener('click', (e) => {
+            const rect = e.target.getBoundingClientRect();
+            const clickX = ((e.clientX - rect.left) / rect.width) * WORLD_SIZE - HALF_WORLD;
+            const clickZ = ((e.clientY - rect.top) / rect.height) * WORLD_SIZE - HALF_WORLD;
+
+            let bestIdx = selectedMapMissionIdx, bestDist = 85;
+            MISSIONS.forEach((m, idx) => {
+                const d = Math.hypot(m.x - clickX, m.z - clickZ);
+                if (d < bestDist) { bestDist = d; bestIdx = idx; }
+            });
+            selectedMapMissionIdx = bestIdx;
+            renderMapDetails(bestIdx);
+            drawMapCanvas('big-map-canvas', true);
+        });
+
+        document.getElementById('btn-set-waypoint').addEventListener('click', () => {
+            activateMission(selectedMapMissionIdx);
+            closeModalsAndLock();
+        });
+
+        document.getElementById('btn-play').addEventListener('click', () => {
+            SoundFX.init();
+            GameState.isPlaying = true;
+            closeModalsAndLock();
+        });
+        document.getElementById('btn-close-map').addEventListener('click', closeModalsAndLock);
+        document.getElementById('btn-close-inv').addEventListener('click', closeModalsAndLock);
+        document.getElementById('btn-close-skill').addEventListener('click', closeModalsAndLock);
+        document.getElementById('btn-use-selected').addEventListener('click', useSelectedInventoryItem);
+    }
+
+    let lastTime = performance.now();
+    let frame = 0;
+
+    function animate() {
+        requestAnimationFrame(animate);
+        const now = performance.now();
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+
+        updatePlayer(dt);
+        updateSpiderArmsVisuals(dt, now);
+        updateEntitiesAndCycle(dt);
+
+        if (++frame % 6 === 0) drawMapCanvas('minimap-canvas', false);
+        renderer.render(scene, camera);
+    }
+
+    window.onload = function () {
+        initScene();
+        setupEvents();
+        animate();
+    };
+    </script>
+</body>
+</html>
